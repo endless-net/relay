@@ -8,22 +8,13 @@ service RelayControl {
   rpc RegisterInstance(RegisterInstanceRequest) returns (RegisterInstanceResponse);
   rpc HeartbeatInstance(HeartbeatInstanceRequest) returns (HeartbeatInstanceResponse);
   rpc AcquireSession(AcquireSessionRequest) returns (AcquireSessionResponse);
-  rpc RenewSession(RenewSessionRequest) returns (RenewSessionResponse);
+  rpc ReconcileSessions(ReconcileSessionsRequest) returns (stream SessionRegistration);
   rpc ReleaseSession(ReleaseSessionRequest) returns (ReleaseSessionResponse);
   rpc AuthorizePeer(AuthorizePeerRequest) returns (AuthorizePeerResponse);
 }
 
 service RelayMesh {
   rpc Connect(stream MeshMessage) returns (stream MeshMessage);
-}
-
-message Credential {
-  string algorithm = 1;
-  string key_id = 2;
-  string network_id = 3;
-  string node_id = 4;
-  int64 expires_at_unix_nano = 5;
-  string signature = 6;
 }
 
 message SigningTrustKey {
@@ -72,23 +63,27 @@ message HeartbeatInstanceResponse {
 message AcquireSessionRequest {
   string relay_id = 1;
   string boot_id = 2;
-  Credential credential = 3;
+  reserved 3;
+  string network_id = 7;
+  string node_id = 8;
 }
 
 message AcquireSessionResponse {
   int64 epoch = 1;
 }
 
-message RenewSessionRequest {
+// Read a consistent inventory for one live, authenticated boot after reconnect.
+message ReconcileSessionsRequest {
   string relay_id = 1;
   string boot_id = 2;
-  string network_id = 3;
-  string node_id = 4;
-  int64 epoch = 5;
-  Credential credential = 6;
 }
 
-message RenewSessionResponse {}
+// A release for a missing local socket must carry this exact epoch.
+message SessionRegistration {
+  string network_id = 1;
+  string node_id = 2;
+  int64 epoch = 3;
+}
 
 message ReleaseSessionRequest {
   string relay_id = 1;
@@ -103,7 +98,9 @@ message ReleaseSessionResponse {}
 message AuthorizePeerRequest {
   string relay_id = 1;
   string boot_id = 2;
-  Credential credential = 3;
+  reserved 3;
+  string network_id = 7;
+  string node_id = 8;
   string peer_id = 4;
   int64 source_epoch = 5;
   // Required destination network; never inferred from the source credential.

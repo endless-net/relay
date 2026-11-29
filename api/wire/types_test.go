@@ -43,7 +43,7 @@ func TestProducerJSONFixtures(t *testing.T) {
 }
 
 func TestCredentialTimePrecisionAndSnapshotRevision(t *testing.T) {
-	original := wire.Credential{Algorithm: "ed25519-relay-credential-v3", ExpiresAt: time.Date(2026, 10, 30, 12, 0, 0, 123456789, time.UTC)}
+	original := wire.Credential{DeviceClaims: wire.DeviceClaims{Algorithm: wire.CredentialAlgorithm, ExpiresAt: time.Date(2026, 10, 30, 12, 0, 0, 123456789, time.UTC)}}
 	raw, err := json.Marshal(original)
 	if err != nil {
 		t.Fatal(err)

@@ -65,7 +65,7 @@
       "additionalProperties": false,
       "properties": {
         "algorithm": {
-          "const": "ed25519-relay-credential-v3"
+          "const": "ed25519-relay-device-v4"
         },
         "key_id": {
           "type": "string",
@@ -89,6 +89,25 @@
         "signature": {
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]{86}$"
+        },
+        "issuer": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+        },
+        "audience": {
+          "const": "relay"
+        },
+        "scope": {
+          "const": "relay:connect"
+        },
+        "wireguard_public_key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9+/]{43}=$"
+        },
+        "identity_public_key": {
+          "type": "string",
+          "pattern": "^enp_[A-Za-z0-9_-]{43}$"
         }
       },
       "required": [
@@ -97,7 +116,12 @@
         "network_id",
         "node_id",
         "expires_at",
-        "signature"
+        "signature",
+        "issuer",
+        "audience",
+        "scope",
+        "wireguard_public_key",
+        "identity_public_key"
       ]
     },
     "SigningTrustKey": {
@@ -195,12 +219,27 @@
               "maximum": 30000
             }
           ]
+        },
+        "proof": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/DeviceProof"
+            },
+            {
+              "properties": {
+                "sequence": {
+                  "const": 1
+                }
+              }
+            }
+          ]
         }
       },
       "required": [
         "type",
         "protocol_version",
-        "credential"
+        "credential",
+        "proof"
       ]
     },
     "ClientFrame": {
@@ -376,7 +415,95 @@
         },
         {
           "$ref": "#/$defs/Heartbeat"
+        },
+        {
+          "$ref": "#/$defs/UpdateCredential"
+        },
+        {
+          "$ref": "#/$defs/CredentialUpdated"
         }
+      ]
+    },
+    "DeviceProof": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sequence": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "signature": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{86}$"
+        }
+      },
+      "required": [
+        "sequence",
+        "signature"
+      ]
+    },
+    "UpdateCredential": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "update_credential"
+        },
+        "protocol_version": {
+          "const": 1
+        },
+        "credential": {
+          "$ref": "#/$defs/Credential"
+        },
+        "proof": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/DeviceProof"
+            },
+            {
+              "properties": {
+                "sequence": {
+                  "minimum": 2
+                }
+              }
+            }
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "protocol_version",
+        "credential",
+        "proof"
+      ]
+    },
+    "CredentialUpdated": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "const": "credential_updated"
+        },
+        "protocol_version": {
+          "const": 1
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 4294967295
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](?:\\.[0-9]{1,9})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])$"
+        }
+      },
+      "required": [
+        "type",
+        "protocol_version",
+        "sequence",
+        "expires_at"
       ]
     }
   },

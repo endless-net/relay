@@ -1,6 +1,12 @@
 # Relay API: registry и mesh
 
-## Дополнение 007 — typed Relay wire SDK, api/v0.4.0
+## Контракт допуска устройства 007
+
+Coordinator подписывает DeviceClaims через Signing. При ClientHello устройство подписывает DeviceProofPayload с sequence 1. Обе стороны используют адрес из доверенной конфигурации и 32 байта TLS exporter с меткой DeviceProofExporterLabel и nil context. При замене токена Client отправляет UpdateCredential на том же сокете со следующим sequence. Relay проверяет VerifyCredential с актуальными ключами доверенного издателя, VerifyDeviceProof и совпадение идентичности сессии, затем атомарно устанавливает новый срок. Ответ CredentialUpdated содержит принятые sequence и expires_at. Точное повторение последней операции возвращает сохранённый ответ. Повтор sequence с изменённым содержимым отклоняется, запоздалый ответ игнорируется. При исчерпании sequence требуется новое соединение.
+
+AcquireSession и ReleaseSession относятся к регистрации сокета. HeartbeatInstance подтверждает жизнь экземпляра. После восстановления канала ReconcileSessions перечисляет регистрации данного boot с их epoch. При сверке позднее освобождение не должно удалить более новую регистрацию. AuthorizePeer получает идентификаторы источника и его epoch от аутентифицированного Relay.
+
+## Базовый кодек Relay wire SDK
 
 `wire` экспортирует ClientHello/ClientFrame/ServerFrame/Ready/Error/Heartbeat,
 константы существующего v1 и `DecodeMessage`/`MarshalMessage`/`NewDecoder`.
@@ -8,8 +14,7 @@
 unknown kinds/versions, canonical base64, timestamp и пределы 65536 decoded
 payload bytes / 147456 bytes на LF-ended line. После malformed/oversized line
 stream decoder больше не используется. Его владелец задаёт I/O deadlines и TLS.
-`CredentialSigningPayload` формирует прежние canonical v3 bytes; не подписывает
-и не подтверждает authority/expiry/trust. Синтетические fixtures не credentials.
+`CredentialSigningPayload` формирует canonical JSON подписанного токена устройства v4. Relay проверяет issuer по настроенному домену доверия. Формат публичных ключей совпадает с регистрацией устройства. Синтетические fixtures не credentials.
 
 Wire v1, forwarding и прежние API types сохраняются. Consumer получает новый
 SDK только после успешного main CI/API release и exact published pin, без
@@ -37,7 +42,7 @@ package — `github.com/endless-net/relay/api/relay/v1`. Runtime/handlers/storag
 ## Поверхность и ownership
 
 [proto/relay/v1/relay.proto](proto/relay/v1/relay.proto) содержит RelayControl
-RegisterInstance/HeartbeatInstance/AcquireSession/RenewSession/ReleaseSession/
+RegisterInstance/HeartbeatInstance/AcquireSession/ReconcileSessions/ReleaseSession/
 AuthorizePeer и RelayMesh.Connect bidirectional stream. Source/destination
 network identities и epoch/boot fencing сохраняют разные поля. Relay передаёт
 opaque payload и не принимает организационную политику.

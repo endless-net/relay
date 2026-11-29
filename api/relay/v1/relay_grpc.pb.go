@@ -23,7 +23,7 @@ const (
 	RelayControl_RegisterInstance_FullMethodName  = "/endlessnet.relay.v1.RelayControl/RegisterInstance"
 	RelayControl_HeartbeatInstance_FullMethodName = "/endlessnet.relay.v1.RelayControl/HeartbeatInstance"
 	RelayControl_AcquireSession_FullMethodName    = "/endlessnet.relay.v1.RelayControl/AcquireSession"
-	RelayControl_RenewSession_FullMethodName      = "/endlessnet.relay.v1.RelayControl/RenewSession"
+	RelayControl_ReconcileSessions_FullMethodName = "/endlessnet.relay.v1.RelayControl/ReconcileSessions"
 	RelayControl_ReleaseSession_FullMethodName    = "/endlessnet.relay.v1.RelayControl/ReleaseSession"
 	RelayControl_AuthorizePeer_FullMethodName     = "/endlessnet.relay.v1.RelayControl/AuthorizePeer"
 )
@@ -35,7 +35,7 @@ type RelayControlClient interface {
 	RegisterInstance(ctx context.Context, in *RegisterInstanceRequest, opts ...grpc.CallOption) (*RegisterInstanceResponse, error)
 	HeartbeatInstance(ctx context.Context, in *HeartbeatInstanceRequest, opts ...grpc.CallOption) (*HeartbeatInstanceResponse, error)
 	AcquireSession(ctx context.Context, in *AcquireSessionRequest, opts ...grpc.CallOption) (*AcquireSessionResponse, error)
-	RenewSession(ctx context.Context, in *RenewSessionRequest, opts ...grpc.CallOption) (*RenewSessionResponse, error)
+	ReconcileSessions(ctx context.Context, in *ReconcileSessionsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SessionRegistration], error)
 	ReleaseSession(ctx context.Context, in *ReleaseSessionRequest, opts ...grpc.CallOption) (*ReleaseSessionResponse, error)
 	AuthorizePeer(ctx context.Context, in *AuthorizePeerRequest, opts ...grpc.CallOption) (*AuthorizePeerResponse, error)
 }
@@ -78,15 +78,24 @@ func (c *relayControlClient) AcquireSession(ctx context.Context, in *AcquireSess
 	return out, nil
 }
 
-func (c *relayControlClient) RenewSession(ctx context.Context, in *RenewSessionRequest, opts ...grpc.CallOption) (*RenewSessionResponse, error) {
+func (c *relayControlClient) ReconcileSessions(ctx context.Context, in *ReconcileSessionsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SessionRegistration], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(RenewSessionResponse)
-	err := c.cc.Invoke(ctx, RelayControl_RenewSession_FullMethodName, in, out, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &RelayControl_ServiceDesc.Streams[0], RelayControl_ReconcileSessions_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
-	return out, nil
+	x := &grpc.GenericClientStream[ReconcileSessionsRequest, SessionRegistration]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
 }
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type RelayControl_ReconcileSessionsClient = grpc.ServerStreamingClient[SessionRegistration]
 
 func (c *relayControlClient) ReleaseSession(ctx context.Context, in *ReleaseSessionRequest, opts ...grpc.CallOption) (*ReleaseSessionResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
@@ -115,7 +124,7 @@ type RelayControlServer interface {
 	RegisterInstance(context.Context, *RegisterInstanceRequest) (*RegisterInstanceResponse, error)
 	HeartbeatInstance(context.Context, *HeartbeatInstanceRequest) (*HeartbeatInstanceResponse, error)
 	AcquireSession(context.Context, *AcquireSessionRequest) (*AcquireSessionResponse, error)
-	RenewSession(context.Context, *RenewSessionRequest) (*RenewSessionResponse, error)
+	ReconcileSessions(*ReconcileSessionsRequest, grpc.ServerStreamingServer[SessionRegistration]) error
 	ReleaseSession(context.Context, *ReleaseSessionRequest) (*ReleaseSessionResponse, error)
 	AuthorizePeer(context.Context, *AuthorizePeerRequest) (*AuthorizePeerResponse, error)
 	mustEmbedUnimplementedRelayControlServer()
@@ -137,8 +146,8 @@ func (UnimplementedRelayControlServer) HeartbeatInstance(context.Context, *Heart
 func (UnimplementedRelayControlServer) AcquireSession(context.Context, *AcquireSessionRequest) (*AcquireSessionResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AcquireSession not implemented")
 }
-func (UnimplementedRelayControlServer) RenewSession(context.Context, *RenewSessionRequest) (*RenewSessionResponse, error) {
-	return nil, status.Errorf(codes.Unimplemented, "method RenewSession not implemented")
+func (UnimplementedRelayControlServer) ReconcileSessions(*ReconcileSessionsRequest, grpc.ServerStreamingServer[SessionRegistration]) error {
+	return status.Errorf(codes.Unimplemented, "method ReconcileSessions not implemented")
 }
 func (UnimplementedRelayControlServer) ReleaseSession(context.Context, *ReleaseSessionRequest) (*ReleaseSessionResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ReleaseSession not implemented")
@@ -221,23 +230,16 @@ func _RelayControl_AcquireSession_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
-func _RelayControl_RenewSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(RenewSessionRequest)
-	if err := dec(in); err != nil {
-		return nil, err
+func _RelayControl_ReconcileSessions_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(ReconcileSessionsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
 	}
-	if interceptor == nil {
-		return srv.(RelayControlServer).RenewSession(ctx, in)
-	}
-	info := &grpc.UnaryServerInfo{
-		Server:     srv,
-		FullMethod: RelayControl_RenewSession_FullMethodName,
-	}
-	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(RelayControlServer).RenewSession(ctx, req.(*RenewSessionRequest))
-	}
-	return interceptor(ctx, in, info, handler)
+	return srv.(RelayControlServer).ReconcileSessions(m, &grpc.GenericServerStream[ReconcileSessionsRequest, SessionRegistration]{ServerStream: stream})
 }
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type RelayControl_ReconcileSessionsServer = grpc.ServerStreamingServer[SessionRegistration]
 
 func _RelayControl_ReleaseSession_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ReleaseSessionRequest)
@@ -295,10 +297,6 @@ var RelayControl_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _RelayControl_AcquireSession_Handler,
 		},
 		{
-			MethodName: "RenewSession",
-			Handler:    _RelayControl_RenewSession_Handler,
-		},
-		{
 			MethodName: "ReleaseSession",
 			Handler:    _RelayControl_ReleaseSession_Handler,
 		},
@@ -307,7 +305,13 @@ var RelayControl_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _RelayControl_AuthorizePeer_Handler,
 		},
 	},
-	Streams:  []grpc.StreamDesc{},
+	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "ReconcileSessions",
+			Handler:       _RelayControl_ReconcileSessions_Handler,
+			ServerStreams: true,
+		},
+	},
 	Metadata: "relay/v1/relay.proto",
 }
 

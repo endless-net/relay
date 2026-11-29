@@ -14,7 +14,7 @@ func TestRegistryMeshInventoryExcludesUpstreamAuthority(t *testing.T) {
 		t.Fatalf("unexpected service authority: %d", file.Services().Len())
 	}
 	control := file.Services().ByName("RelayControl")
-	expected := []string{"RegisterInstance", "HeartbeatInstance", "AcquireSession", "RenewSession", "ReleaseSession", "AuthorizePeer"}
+	expected := []string{"RegisterInstance", "HeartbeatInstance", "AcquireSession", "ReconcileSessions", "ReleaseSession", "AuthorizePeer"}
 	if control.Methods().Len() != len(expected) {
 		t.Fatal("control inventory changed")
 	}
@@ -33,7 +33,7 @@ func TestRegistryMeshInventoryExcludesUpstreamAuthority(t *testing.T) {
 }
 
 func TestDirectedPairAndFencingRoundTrip(t *testing.T) {
-	request := &relayv1.AuthorizePeerRequest{RelayId: "relay-fixture", BootId: "boot-fixture", Credential: &relayv1.Credential{Algorithm: "ed25519-relay-credential-v3", KeyId: "key-fixture", NetworkId: "source-network", NodeId: "source-node", ExpiresAtUnixNano: 123456789, Signature: "non-secret-test-signature"}, PeerId: "destination-node", SourceEpoch: 17, PeerNetworkId: "destination-network"}
+	request := &relayv1.AuthorizePeerRequest{RelayId: "relay-fixture", BootId: "boot-fixture", NetworkId: "source-network", NodeId: "source-node", PeerId: "destination-node", SourceEpoch: 17, PeerNetworkId: "destination-network"}
 	wire, err := proto.Marshal(request)
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func TestDirectedPairAndFencingRoundTrip(t *testing.T) {
 	if err := proto.Unmarshal(wire, &decoded); err != nil || !proto.Equal(request, &decoded) {
 		t.Fatalf("directed identities lost: %v", err)
 	}
-	if decoded.GetPeerNetworkId() == decoded.GetCredential().GetNetworkId() {
+	if decoded.GetPeerNetworkId() == decoded.GetNetworkId() {
 		t.Fatal("source/destination collapsed")
 	}
 	frame := &relayv1.MeshMessage{ProtocolVersion: 1, Body: &relayv1.MeshMessage_Frame{Frame: &relayv1.MeshFrame{NetworkId: "source-network", DestinationNetworkId: "destination-network", DestinationEpoch: 17, AuthorizationExpiresUnixNano: 1770000000123456789, Payload: []byte{0, 255, 1}}}}
@@ -58,8 +58,8 @@ func TestDirectedPairAndFencingRoundTrip(t *testing.T) {
 
 func TestMalformedAndFutureWire(t *testing.T) {
 	for _, bad := range [][]byte{{0x0a, 0x80}, {0xff}, {0x0a, 0x02, 0x61}} {
-		if err := proto.Unmarshal(bad, &relayv1.Credential{}); err == nil {
-			t.Fatalf("malformed credential accepted: %x", bad)
+		if err := proto.Unmarshal(bad, &relayv1.SessionRegistration{}); err == nil {
+			t.Fatalf("malformed registration accepted: %x", bad)
 		}
 	}
 	future := []byte{0x98, 0x06, 0x01}

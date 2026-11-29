@@ -17,11 +17,20 @@ type EndpointSnapshot struct {
 	Endpoints []Endpoint `json:"endpoints"`
 }
 
+type DeviceClaims struct {
+	Algorithm          string    `json:"algorithm"`
+	KeyID              string    `json:"key_id"`
+	Issuer             string    `json:"issuer"`
+	Audience           string    `json:"audience"`
+	Scope              string    `json:"scope"`
+	WireGuardPublicKey string    `json:"wireguard_public_key"`
+	IdentityPublicKey  string    `json:"identity_public_key"`
+	NetworkID          string    `json:"network_id"`
+	NodeID             string    `json:"node_id"`
+	ExpiresAt          time.Time `json:"expires_at"`
+}
+
 type Credential struct {
-	Algorithm string    `json:"algorithm"`
-	KeyID     string    `json:"key_id"`
-	NetworkID string    `json:"network_id"`
-	NodeID    string    `json:"node_id"`
-	ExpiresAt time.Time `json:"expires_at"`
-	Signature string    `json:"signature"`
+	DeviceClaims
+	Signature string `json:"signature"`
 }

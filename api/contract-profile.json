@@ -23,7 +23,7 @@
     "max_line_bytes": 147456,
     "max_payload_decoded_bytes": 65536,
     "payload_encoding": "standard padded base64",
-    "credential_algorithm": "ed25519-relay-credential-v3",
+    "credential_algorithm": "ed25519-relay-device-v4",
     "trust_bundle_version": 1,
     "heartbeat_interval_ms": {
       "omitted_or_zero": "server policy",

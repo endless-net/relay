@@ -2,12 +2,21 @@
   "type": "client_hello",
   "protocol_version": 1,
   "credential": {
-    "algorithm": "ed25519-relay-credential-v3",
+    "algorithm": "ed25519-relay-device-v4",
     "key_id": "ed25519:Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0",
     "network_id": "network-A",
     "node_id": "node-A",
     "expires_at": "2030-01-01T00:01:00Z",
-    "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "issuer": "control.example",
+    "audience": "relay",
+    "scope": "relay:connect",
+    "wireguard_public_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+    "identity_public_key": "enp_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8"
   },
-  "heartbeat_interval_ms": 100
+  "heartbeat_interval_ms": 100,
+  "proof": {
+    "sequence": 1,
+    "signature": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  }
 }

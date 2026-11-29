@@ -14,19 +14,21 @@ import (
 )
 
 const (
-	Version                = 1
-	MaxFramePayloadBytes   = 65536
-	MaxLineBytes           = 147456
-	CredentialAlgorithm    = "ed25519-relay-credential-v3"
-	MinHeartbeatIntervalMS = 100
-	MaxHeartbeatIntervalMS = 30000
-	EndpointProtocolTLS    = "relay-v1-tls"
-	MessageClientHello     = "client_hello"
-	MessageClientFrame     = "client_frame"
-	MessageServerFrame     = "server_frame"
-	MessageReady           = "ready"
-	MessageError           = "error"
-	MessageHeartbeat       = "heartbeat"
+	Version                  = 1
+	MaxFramePayloadBytes     = 65536
+	MaxLineBytes             = 147456
+	CredentialAlgorithm      = "ed25519-relay-device-v4"
+	MinHeartbeatIntervalMS   = 100
+	MaxHeartbeatIntervalMS   = 30000
+	EndpointProtocolTLS      = "relay-v1-tls"
+	MessageUpdateCredential  = "update_credential"
+	MessageCredentialUpdated = "credential_updated"
+	MessageClientHello       = "client_hello"
+	MessageClientFrame       = "client_frame"
+	MessageServerFrame       = "server_frame"
+	MessageReady             = "ready"
+	MessageError             = "error"
+	MessageHeartbeat         = "heartbeat"
 )
 
 // ErrMessage intentionally contains no untrusted wire or credential contents.
@@ -36,10 +38,25 @@ var ErrMessage = errors.New("invalid relay wire message")
 type Message interface{ wireMessage() }
 
 type ClientHello struct {
-	Type                string     `json:"type"`
-	ProtocolVersion     int        `json:"protocol_version"`
-	Credential          Credential `json:"credential"`
-	HeartbeatIntervalMS int        `json:"heartbeat_interval_ms,omitempty"`
+	Type                string      `json:"type"`
+	ProtocolVersion     int         `json:"protocol_version"`
+	Credential          Credential  `json:"credential"`
+	Proof               DeviceProof `json:"proof"`
+	HeartbeatIntervalMS int         `json:"heartbeat_interval_ms,omitempty"`
+}
+
+type UpdateCredential struct {
+	Type            string      `json:"type"`
+	ProtocolVersion int         `json:"protocol_version"`
+	Credential      Credential  `json:"credential"`
+	Proof           DeviceProof `json:"proof"`
+}
+
+type CredentialUpdated struct {
+	Type            string    `json:"type"`
+	ProtocolVersion int       `json:"protocol_version"`
+	Sequence        uint32    `json:"sequence"`
+	ExpiresAt       time.Time `json:"expires_at"`
 }
 
 type ClientFrame struct {
@@ -76,12 +93,14 @@ type Heartbeat struct {
 	Time            string `json:"time"`
 }
 
-func (*ClientHello) wireMessage() {}
-func (*ClientFrame) wireMessage() {}
-func (*ServerFrame) wireMessage() {}
-func (*Ready) wireMessage()       {}
-func (*Error) wireMessage()       {}
-func (*Heartbeat) wireMessage()   {}
+func (*UpdateCredential) wireMessage()  {}
+func (*CredentialUpdated) wireMessage() {}
+func (*ClientHello) wireMessage()       {}
+func (*ClientFrame) wireMessage()       {}
+func (*ServerFrame) wireMessage()       {}
+func (*Ready) wireMessage()             {}
+func (*Error) wireMessage()             {}
+func (*Heartbeat) wireMessage()         {}
 
 // Decoder preserves buffered data between NDJSON messages and bounds a line
 // including its LF delimiter. EOF in an incomplete line never returns a message.
@@ -143,7 +162,11 @@ func DecodeMessage(raw []byte) (Message, error) {
 	var required string
 	switch kind {
 	case MessageClientHello:
-		target, required = &ClientHello{}, "type protocol_version credential"
+		target, required = &ClientHello{}, "type protocol_version credential proof"
+	case MessageUpdateCredential:
+		target, required = &UpdateCredential{}, "type protocol_version credential proof"
+	case MessageCredentialUpdated:
+		target, required = &CredentialUpdated{}, "type protocol_version sequence expires_at"
 	case MessageClientFrame:
 		target, required = &ClientFrame{}, "type protocol_version peer_id peer_network_id payload"
 	case MessageServerFrame:
@@ -195,7 +218,11 @@ func boundedMessage(message Message) bool {
 		if m == nil {
 			return false
 		}
-		values = []string{m.Type, m.Credential.Algorithm, m.Credential.KeyID, m.Credential.NetworkID, m.Credential.NodeID, m.Credential.Signature}
+		return validCredential(m.Credential) && m.Proof.valid() && m.Type == MessageClientHello
+	case *UpdateCredential:
+		return m != nil && m.Type == MessageUpdateCredential && validCredential(m.Credential) && m.Proof.valid()
+	case *CredentialUpdated:
+		return m != nil && m.Type == MessageCredentialUpdated
 	case *ClientFrame:
 		if m == nil || len(m.Payload) == 0 || len(m.Payload) > MaxFramePayloadBytes {
 			return false
@@ -306,11 +333,14 @@ func validPayload(value []byte, raw json.RawMessage) bool {
 func validMessage(message Message, fields map[string]json.RawMessage) bool {
 	switch m := message.(type) {
 	case *ClientHello:
-		var credential map[string]json.RawMessage
-		return m.ProtocolVersion == Version && json.Unmarshal(fields["credential"], &credential) == nil &&
-			hasShape(credential, "algorithm key_id network_id node_id expires_at signature", "") &&
-			validTime(credential["expires_at"]) && validCredential(m.Credential) &&
+
+		return m.ProtocolVersion == Version && validPresentation(fields, m.Credential, m.Proof) && m.Proof.Sequence == 1 &&
+
 			(m.HeartbeatIntervalMS == 0 || m.HeartbeatIntervalMS >= MinHeartbeatIntervalMS && m.HeartbeatIntervalMS <= MaxHeartbeatIntervalMS)
+	case *UpdateCredential:
+		return m.ProtocolVersion == Version && m.Proof.Sequence > 1 && validPresentation(fields, m.Credential, m.Proof)
+	case *CredentialUpdated:
+		return m.ProtocolVersion == Version && m.Sequence > 1 && validTime(fields["expires_at"]) && !m.ExpiresAt.IsZero()
 	case *ClientFrame:
 		return m.ProtocolVersion == Version && canonicalID(m.PeerID) && canonicalID(m.PeerNetworkID) && validPayload(m.Payload, fields["payload"])
 	case *ServerFrame:
@@ -327,12 +357,10 @@ func validMessage(message Message, fields map[string]json.RawMessage) bool {
 }
 
 func validCredential(value Credential) bool {
-	key, ok := strings.CutPrefix(value.KeyID, "ed25519:")
-	decodedKey, err := base64.RawURLEncoding.Strict().DecodeString(key)
-	if !ok || err != nil || len(decodedKey) != 32 || base64.RawURLEncoding.EncodeToString(decodedKey) != key {
-		return false
-	}
-	signature, err := base64.RawURLEncoding.Strict().DecodeString(value.Signature)
-	return value.Algorithm == CredentialAlgorithm && canonicalID(value.NetworkID) && canonicalID(value.NodeID) &&
-		err == nil && len(signature) == 64 && base64.RawURLEncoding.EncodeToString(signature) == value.Signature
+	return value.DeviceClaims.valid() && encodedSize(base64.RawURLEncoding, value.Signature, 64)
+}
+
+func validPresentation(fields map[string]json.RawMessage, token Credential, proof DeviceProof) bool {
+	var c, p map[string]json.RawMessage
+	return json.Unmarshal(fields["credential"], &c) == nil && hasShape(c, "algorithm key_id issuer audience scope wireguard_public_key identity_public_key network_id node_id expires_at signature", "") && validTime(c["expires_at"]) && validCredential(token) && json.Unmarshal(fields["proof"], &p) == nil && hasShape(p, "sequence signature", "") && proof.valid()
 }

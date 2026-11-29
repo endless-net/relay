@@ -2,6 +2,9 @@ package wire_test
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -162,19 +165,53 @@ func TestDecoderBoundariesAndBufferedMessages(t *testing.T) {
 }
 
 func TestCredentialSigningBytes(t *testing.T) {
-	key := "ed25519:" + strings.Repeat("A", 43)
-	expires := time.Date(2030, 1, 1, 3, 1, 0, 123456789, time.FixedZone("fixture", 3*3600))
-	payload, err := wire.CredentialSigningPayload(key, "network", "node", expires)
-	want := `{"schema":3,"key_id":"` + key + `","network_id":"network","node_id":"node","expires_at":"2030-01-01T00:01:00.123456789Z"}`
-	if err != nil || string(payload) != want {
-		t.Fatal("canonical credential payload changed")
+	raw, err := os.ReadFile("../fixtures/Credential.valid.json")
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, test := range []struct {
-		key, network, node string
-		expires            time.Time
-	}{{"wrong", "network", "node", expires}, {key, " network", "node", expires}, {key, "network", "", expires}, {key, "network", "node", time.Time{}}} {
-		if _, err := wire.CredentialSigningPayload(test.key, test.network, test.node, test.expires); !errors.Is(err, wire.ErrMessage) {
-			t.Fatal("invalid signing input accepted")
+	var token wire.Credential
+	if err = json.Unmarshal(raw, &token); err != nil {
+		t.Fatal(err)
+	}
+	claims := token.DeviceClaims
+	claims.ExpiresAt = time.Date(2030, 1, 1, 3, 1, 0, 123456789, time.FixedZone("fixture", 3*3600))
+	payload, err := wire.CredentialSigningPayload(claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const canonical = `{"algorithm":"ed25519-relay-device-v4","key_id":"ed25519:Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0","issuer":"control.example","audience":"relay","scope":"relay:connect","wireguard_public_key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=","identity_public_key":"enp_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8","network_id":"network-A","node_id":"node-A","expires_at":"2030-01-01T00:01:00.123456789Z"}`
+	if string(payload) != canonical {
+		t.Fatal("unexpected signing bytes", string(payload))
+	}
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := ed25519.Sign(priv, payload)
+	for name, modify := range map[string]func(*wire.DeviceClaims){
+		"identity":  func(c *wire.DeviceClaims) { c.IdentityPublicKey = "enp_" + strings.Repeat("B", 42) + "A" },
+		"wireguard": func(c *wire.DeviceClaims) { c.WireGuardPublicKey = strings.Repeat("A", 43) + "=" },
+		"issuer":    func(c *wire.DeviceClaims) { c.Issuer = "other.example" },
+		"node":      func(c *wire.DeviceClaims) { c.NodeID = "other" },
+		"network":   func(c *wire.DeviceClaims) { c.NetworkID = "other" },
+		"expiry":    func(c *wire.DeviceClaims) { c.ExpiresAt = c.ExpiresAt.Add(time.Hour) },
+	} {
+		changed := claims
+		modify(&changed)
+		other, err := wire.CredentialSigningPayload(changed)
+		if err != nil || ed25519.Verify(pub, other, sig) {
+			t.Errorf("%s binding: %v", name, err)
+		}
+	}
+	for _, modify := range []func(*wire.DeviceClaims){
+		func(c *wire.DeviceClaims) { c.Audience = "api" }, func(c *wire.DeviceClaims) { c.Scope = "admin" },
+		func(c *wire.DeviceClaims) { c.Issuer = "" }, func(c *wire.DeviceClaims) { c.IdentityPublicKey = "" },
+		func(c *wire.DeviceClaims) { c.WireGuardPublicKey = "" }, func(c *wire.DeviceClaims) { c.Algorithm = "ed25519-relay-credential-v3" },
+	} {
+		changed := claims
+		modify(&changed)
+		if _, err := wire.CredentialSigningPayload(changed); !errors.Is(err, wire.ErrMessage) {
+			t.Fatal("invalid claims accepted")
 		}
 	}
 }
@@ -198,5 +235,60 @@ func TestLineLengthIncludesDelimiter(t *testing.T) {
 	message.Error += "x"
 	if _, err := wire.MarshalMessage(message); !errors.Is(err, wire.ErrMessage) {
 		t.Fatal("oversized typed line accepted")
+	}
+}
+
+func TestDeviceProofBindsTokenEndpointSocketAndSequence(t *testing.T) {
+	raw, err := os.ReadFile("../fixtures/Credential.valid.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var token wire.Credential
+	if err = json.Unmarshal(raw, &token); err != nil {
+		t.Fatal(err)
+	}
+	device, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuer, signer, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(issuer)
+	token.KeyID = "ed25519:" + base64.RawURLEncoding.EncodeToString(digest[:])
+	token.IdentityPublicKey = "enp_" + base64.RawURLEncoding.EncodeToString(device)
+	claims, err := wire.CredentialSigningPayload(token.DeviceClaims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(signer, claims))
+	before := token.ExpiresAt.Add(-time.Nanosecond)
+	if !wire.VerifyCredential(token, token.Issuer, issuer, before) || wire.VerifyCredential(token, token.Issuer, issuer, token.ExpiresAt) || wire.VerifyCredential(token, "other", issuer, before) || wire.VerifyCredential(token, token.Issuer, device, before) {
+		t.Fatal("issuer signature, expiry or trust binding")
+	}
+	channel := bytes.Repeat([]byte{1}, 32)
+	const endpoint = "edge.example:443"
+	payload, err := wire.DeviceProofPayload(token, endpoint, channel, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proof := wire.DeviceProof{Sequence: 2, Signature: base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv, payload))}
+	if !wire.VerifyDeviceProof(token, endpoint, channel, 2, proof) {
+		t.Fatal("valid device proof rejected")
+	}
+	substituted := token
+	substituted.ExpiresAt = substituted.ExpiresAt.Add(time.Minute)
+	if wire.VerifyCredential(substituted, token.Issuer, issuer, before) || wire.VerifyDeviceProof(substituted, endpoint, channel, 2, proof) || wire.VerifyDeviceProof(token, "other.example:443", channel, 2, proof) || wire.VerifyDeviceProof(token, endpoint, make([]byte, 32), 2, proof) || wire.VerifyDeviceProof(token, endpoint, channel, 3, proof) {
+		t.Fatal("presentation accepted outside signed context")
+	}
+	for _, msg := range []wire.Message{&wire.UpdateCredential{Type: wire.MessageUpdateCredential, ProtocolVersion: wire.Version, Credential: token, Proof: proof}, &wire.CredentialUpdated{Type: wire.MessageCredentialUpdated, ProtocolVersion: wire.Version, Sequence: 2, ExpiresAt: token.ExpiresAt}} {
+		data, err := wire.MarshalMessage(msg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = wire.DecodeMessage(data); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
