@@ -167,6 +167,7 @@ func (a *workAPI) update(t *testing.T, id string, cert tls.Certificate, root []b
 }
 
 type authority struct {
+	fourPeers atomic.Bool
 	upstream.UnimplementedRelayUpstreamServiceHandler
 	bundle      wire.SigningTrustBundle
 	public      string
@@ -222,6 +223,18 @@ func (a *authority) AuthorizePeerPair(_ context.Context, r *connect.Request[coor
 	}
 	if r.Msg.SourceNetworkId != "fixture" || a.revoked.Load() && (r.Msg.SourceNodeId == "node-0" || r.Msg.PeerId == "node-0") {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("denied"))
+	}
+	if a.fourPeers.Load() && r.Msg.PeerNetworkId == "fixture" {
+		source, target := r.Msg.SourceNodeId, r.Msg.PeerId
+		if target == "node-0" {
+			source, target = target, source
+		}
+		if source == "node-0" {
+			switch target {
+			case "node-1", "node-2", "node-3", "node-4":
+				return connect.NewResponse(&coordinatorrelay.AuthorizePeerPairResponse{}), nil
+			}
+		}
 	}
 	var index int
 	if _, e := fmt.Sscanf(r.Msg.SourceNodeId, "node-%d", &index); e != nil || index%2 != 0 || r.Msg.PeerId != fmt.Sprintf("node-%d", index+1) || r.Msg.PeerNetworkId != "fixture" {
@@ -535,12 +548,16 @@ func waitReady(t *testing.T, ctx context.Context, address string) {
 	t.Fatal("runtime readiness deadline exceeded")
 }
 func (f *fixture) client(t *testing.T, relay, index int) (net.Conn, *json.Decoder) {
+	return f.clientUntil(t, relay, index, time.Now().Add(time.Hour))
+}
+
+func (f *fixture) clientUntil(t *testing.T, relay, index int, expires time.Time) (net.Conn, *json.Decoder) {
 	t.Helper()
 	conn, e := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 2 * time.Second}, Config: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: f.pki.roots, ServerName: "localhost"}}).DialContext(t.Context(), "tcp", f.public[relay])
 	if e != nil {
 		t.Fatal(e)
 	}
-	credential, proof, e := testkit.Presentation(conn.(*tls.Conn), f.public[relay], f.private, "fixture", fmt.Sprintf("node-%d", index), 1, time.Now().Add(time.Hour))
+	credential, proof, e := testkit.Presentation(conn.(*tls.Conn), f.public[relay], f.private, "fixture", fmt.Sprintf("node-%d", index), 1, expires)
 	if e != nil {
 		t.Fatal(e)
 	}
