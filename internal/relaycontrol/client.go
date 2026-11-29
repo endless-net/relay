@@ -5,9 +5,12 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"time"
+
+	device "github.com/endless-net/relay/api/wire"
 
 	relayapi "github.com/endless-net/relay/api/relay/v1"
 	relayv1 "github.com/endless-net/relay/internal/grpcwire"
@@ -37,6 +40,7 @@ type Client struct {
 	Control  relayapi.RelayControlClient
 	Peers    PeerUpdater
 
+	Reconcile         func(context.Context, func(context.Context) ([]relay.SessionLease, error)) error
 	HeartbeatInterval time.Duration
 	InstanceTTL       time.Duration
 	FencingGrace      time.Duration
@@ -134,6 +138,7 @@ func (c *Client) run(ctx context.Context) error {
 	if err := c.acceptCoordinatorState(response.GetPeers(), response.GetLeaseExpiresUnixNano(), response.GetRelayTrustBundle(), registerStarted); err != nil {
 		return err
 	}
+	needsReconcile := true
 	ticker := time.NewTicker(c.heartbeatInterval())
 	defer ticker.Stop()
 	for {
@@ -151,6 +156,12 @@ func (c *Client) run(ctx context.Context) error {
 			if err == nil {
 				err = c.acceptCoordinatorState(response.GetPeers(), response.GetLeaseExpiresUnixNano(), response.GetRelayTrustBundle(), heartbeatStarted)
 			}
+			if err == nil && needsReconcile && c.Reconcile != nil {
+				reconcileCtx, stop := context.WithTimeout(ctx, c.instanceTTL())
+				err = c.Reconcile(reconcileCtx, c.registrations)
+				stop()
+			}
+			needsReconcile = err != nil
 			if errors.Is(err, errClockUntrusted) {
 				return err
 			}
@@ -175,8 +186,8 @@ func (c *Client) TrustBundle() (protocolv1.SigningTrustBundle, error) {
 	return bundle, nil
 }
 
-func (c *Client) AcquireSession(ctx context.Context, credential protocolv1.Credential) (relay.SessionLease, error) {
-	response, err := c.Control.AcquireSession(ctx, &relayapi.AcquireSessionRequest{RelayId: c.RelayID, BootId: c.BootID, Credential: relayv1.CredentialFromProtocol(credential)})
+func (c *Client) AcquireSession(ctx context.Context, credential device.Credential) (relay.SessionLease, error) {
+	response, err := c.Control.AcquireSession(ctx, &relayapi.AcquireSessionRequest{RelayId: c.RelayID, BootId: c.BootID, NetworkId: credential.NetworkID, NodeId: credential.NodeID})
 	if err != nil {
 		return relay.SessionLease{}, err
 	}
@@ -186,15 +197,7 @@ func (c *Client) AcquireSession(ctx context.Context, credential protocolv1.Crede
 	if response.GetEpoch() <= 0 {
 		return relay.SessionLease{}, errors.New("relay Coordinator returned an invalid session epoch")
 	}
-	return relay.SessionLease{NetworkID: credential.NetworkID, NodeID: credential.NodeID, RelayID: c.RelayID, BootID: c.BootID, Epoch: response.GetEpoch(), Credential: credential}, nil
-}
-
-func (c *Client) RenewSession(ctx context.Context, lease relay.SessionLease) error {
-	response, err := c.Control.RenewSession(ctx, &relayapi.RenewSessionRequest{RelayId: c.RelayID, BootId: c.BootID, NetworkId: lease.NetworkID, NodeId: lease.NodeID, Epoch: lease.Epoch, Credential: relayv1.CredentialFromProtocol(lease.Credential)})
-	if err != nil {
-		return mapPeerAuthorizationError(err)
-	}
-	return rejectResponse(response)
+	return relay.SessionLease{NetworkID: credential.NetworkID, NodeID: credential.NodeID, RelayID: c.RelayID, BootID: c.BootID, Epoch: response.GetEpoch()}, nil
 }
 
 func (c *Client) ReleaseSession(ctx context.Context, lease relay.SessionLease) error {
@@ -205,8 +208,8 @@ func (c *Client) ReleaseSession(ctx context.Context, lease relay.SessionLease) e
 	return rejectResponse(response)
 }
 
-func (c *Client) authorizePeerRPC(ctx context.Context, credential protocolv1.Credential, sourceEpoch int64, peerNetworkID, peerID string) (relay.PeerRoute, error) {
-	response, err := c.Control.AuthorizePeer(ctx, &relayapi.AuthorizePeerRequest{RelayId: c.RelayID, BootId: c.BootID, Credential: relayv1.CredentialFromProtocol(credential), PeerId: peerID, PeerNetworkId: peerNetworkID, SourceEpoch: sourceEpoch})
+func (c *Client) authorizePeerRPC(ctx context.Context, credential device.Credential, sourceEpoch int64, peerNetworkID, peerID string) (relay.PeerRoute, error) {
+	response, err := c.Control.AuthorizePeer(ctx, &relayapi.AuthorizePeerRequest{RelayId: c.RelayID, BootId: c.BootID, NetworkId: credential.NetworkID, NodeId: credential.NodeID, PeerId: peerID, PeerNetworkId: peerNetworkID, SourceEpoch: sourceEpoch})
 	if err != nil {
 		return relay.PeerRoute{}, mapPeerAuthorizationError(err)
 	}
@@ -302,3 +305,24 @@ func (c *Client) instanceTTL() time.Duration {
 }
 
 var errClockUntrusted = errors.New("control_clock_untrusted")
+
+func (c *Client) registrations(ctx context.Context) ([]relay.SessionLease, error) {
+	stream, err := c.Control.ReconcileSessions(ctx, &relayapi.ReconcileSessionsRequest{RelayId: c.RelayID, BootId: c.BootID})
+	if err != nil {
+		return nil, err
+	}
+	var registrations []relay.SessionLease
+	for {
+		row, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			return registrations, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if rejectResponse(row) != nil || !canonicalRequired(row.NetworkId) || !canonicalRequired(row.NodeId) || row.Epoch <= 0 {
+			return nil, errors.New("invalid registry inventory")
+		}
+		registrations = append(registrations, relay.SessionLease{NetworkID: row.NetworkId, NodeID: row.NodeId, RelayID: c.RelayID, BootID: c.BootID, Epoch: row.Epoch})
+	}
+}

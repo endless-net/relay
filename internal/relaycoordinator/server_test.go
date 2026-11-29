@@ -13,7 +13,6 @@ import (
 	"time"
 
 	relayapi "github.com/endless-net/relay/api/relay/v1"
-	"github.com/endless-net/relay/internal/testkit"
 	"github.com/endless-net/relay/internal/tlsconfig"
 
 	relayv1 "github.com/endless-net/relay/internal/grpcwire"
@@ -30,11 +29,7 @@ type allowAuthorizer struct {
 	bundleErr error
 }
 
-func (allowAuthorizer) AuthorizeCredential(context.Context, protocolv1.Credential) error {
-	return nil
-}
-
-func (allowAuthorizer) AuthorizePeer(context.Context, protocolv1.Credential, string, string) error {
+func (allowAuthorizer) AuthorizePeer(context.Context, string, string, string, string) error {
 	return nil
 }
 
@@ -61,7 +56,7 @@ func TestInstanceResponsesRequireValidTrustBundle(t *testing.T) {
 			{"invalid", allowAuthorizer{}, codes.Unavailable},
 			{"upstream failure", allowAuthorizer{bundle: bundle, bundleErr: errors.New("private upstream detail")}, codes.Unavailable},
 		} {
-			t.Run(method+"/"+tc.name, func(t *testing.T) {
+			t.Run(tc.name, func(t *testing.T) {
 				ctx := relayContext(t, "relay-a")
 				storage := store.NewMemory()
 				if _, _, err := storage.RegisterInstance(ctx, store.Instance{RelayID: "relay-a", BootID: "boot-a", MeshAddr: "relay-a:9444"}, time.Minute); err != nil {
@@ -96,39 +91,33 @@ func TestInstanceResponsesRequireValidTrustBundle(t *testing.T) {
 }
 
 func TestSessionMethodsRejectInvalidIdentityBeforeStoreAccess(t *testing.T) {
-	for _, method := range []string{"renew", "release"} {
-		for _, tc := range []struct {
-			name, boot, network, node string
-			epoch                     int64
-		}{
-			{"missing boot", "", "network", "node", 1},
-			{"padded boot", " boot", "network", "node", 1},
-			{"missing network", "boot", "", "node", 1},
-			{"padded network", "boot", "network ", "node", 1},
-			{"missing node", "boot", "network", "", 1},
-			{"padded node", "boot", "network", " node", 1},
-			{"zero epoch", "boot", "network", "node", 0},
-			{"negative epoch", "boot", "network", "node", -1},
-		} {
-			t.Run(method+"/"+tc.name, func(t *testing.T) {
-				server := &Server{Store: store.NewMemory(), Authorizer: allowAuthorizer{}}
-				ctx := relayContext(t, "relay-a")
-				var err error
-				if method == "renew" {
-					_, err = server.RenewSession(ctx, &relayapi.RenewSessionRequest{RelayId: "relay-a", BootId: tc.boot, NetworkId: tc.network, NodeId: tc.node, Epoch: tc.epoch})
-				} else {
-					_, err = server.ReleaseSession(ctx, &relayapi.ReleaseSessionRequest{RelayId: "relay-a", BootId: tc.boot, NetworkId: tc.network, NodeId: tc.node, Epoch: tc.epoch})
-				}
-				if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() != "session identity and epoch are required" {
-					t.Fatalf("unexpected validation error: %v", err)
-				}
-			})
-		}
+
+	for _, tc := range []struct {
+		name, boot, network, node string
+		epoch                     int64
+	}{
+		{"missing boot", "", "network", "node", 1},
+		{"padded boot", " boot", "network", "node", 1},
+		{"missing network", "boot", "", "node", 1},
+		{"padded network", "boot", "network ", "node", 1},
+		{"missing node", "boot", "network", "", 1},
+		{"padded node", "boot", "network", " node", 1},
+		{"zero epoch", "boot", "network", "node", 0},
+		{"negative epoch", "boot", "network", "node", -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := &Server{Store: store.NewMemory(), Authorizer: allowAuthorizer{}}
+			ctx := relayContext(t, "relay-a")
+			_, err := server.ReleaseSession(ctx, &relayapi.ReleaseSessionRequest{RelayId: "relay-a", BootId: tc.boot, NetworkId: tc.network, NodeId: tc.node, Epoch: tc.epoch})
+			if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() != "session identity and epoch are required" {
+				t.Fatalf("unexpected validation error: %v", err)
+			}
+		})
 	}
 }
 
 func TestSessionReconnectFencesOldRelay(t *testing.T) {
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,31 +132,31 @@ func TestSessionReconnectFencesOldRelay(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	credential, err := testkit.Sign(privateKey, "network", "node", time.Now().Add(time.Minute))
+	first, err := server.AcquireSession(relayContext(t, "relay-a"), &relayapi.AcquireSessionRequest{RelayId: "relay-a", BootId: "boot-relay-a", NetworkId: "network", NodeId: "node"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	protoCredential := relayv1.CredentialFromProtocol(*credential)
-	first, err := server.AcquireSession(relayContext(t, "relay-a"), &relayapi.AcquireSessionRequest{RelayId: "relay-a", BootId: "boot-relay-a", Credential: protoCredential})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := server.AcquireSession(relayContext(t, "relay-b"), &relayapi.AcquireSessionRequest{RelayId: "relay-b", BootId: "boot-relay-b", Credential: protoCredential}); status.Code(err) != codes.FailedPrecondition {
+	if _, err := server.AcquireSession(relayContext(t, "relay-b"), &relayapi.AcquireSessionRequest{RelayId: "relay-b", BootId: "boot-relay-b", NetworkId: "network", NodeId: "node"}); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("live takeover: %v", err)
 	}
 	if _, err := server.ReleaseSession(relayContext(t, "relay-a"), &relayapi.ReleaseSessionRequest{RelayId: "relay-a", BootId: "boot-relay-a", NetworkId: "network", NodeId: "node", Epoch: first.Epoch}); err != nil {
 		t.Fatal(err)
 	}
-	second, err := server.AcquireSession(relayContext(t, "relay-b"), &relayapi.AcquireSessionRequest{RelayId: "relay-b", BootId: "boot-relay-b", Credential: protoCredential})
+	second, err := server.AcquireSession(relayContext(t, "relay-b"), &relayapi.AcquireSessionRequest{RelayId: "relay-b", BootId: "boot-relay-b", NetworkId: "network", NodeId: "node"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if second.Epoch <= first.Epoch {
 		t.Fatalf("new epoch = %d, old epoch = %d", second.Epoch, first.Epoch)
 	}
-	if _, err := server.RenewSession(relayContext(t, "relay-a"), &relayapi.RenewSessionRequest{RelayId: "relay-a", BootId: "boot-relay-a", NetworkId: "network", NodeId: "node", Epoch: first.Epoch, Credential: protoCredential}); err == nil {
-		t.Fatal("old relay renewed a fenced session")
+	if _, err := server.ReleaseSession(relayContext(t, "relay-a"), &relayapi.ReleaseSessionRequest{RelayId: "relay-a", BootId: "boot-relay-a", NetworkId: "network", NodeId: "node", Epoch: first.Epoch}); err != nil {
+		t.Fatal(err)
 	}
+	active, err := server.Store.ResolveSession(t.Context(), "network", "node", time.Now())
+	if err != nil || active.Epoch != second.Epoch {
+		t.Fatal("late release fenced current owner", err)
+	}
+
 }
 
 func relayContext(t *testing.T, relayID string) context.Context {

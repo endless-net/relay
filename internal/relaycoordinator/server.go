@@ -17,16 +17,14 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const DefaultSessionTTL = 15 * time.Second
-
 type Server struct {
+	ForwardAccess func(context.Context, uint64, func([]byte) error) error
 	relayapi.UnimplementedRelayControlServer
 
 	IdentityPolicy tlsconfig.IdentityPolicy
 	Store          store.Store
 	Authorizer     authz.Authorizer
 	InstanceTTL    time.Duration
-	SessionTTL     time.Duration
 }
 
 func (s *Server) RegisterInstance(ctx context.Context, request *relayapi.RegisterInstanceRequest) (*relayapi.RegisterInstanceResponse, error) {
@@ -83,42 +81,35 @@ func (s *Server) AcquireSession(ctx context.Context, request *relayapi.AcquireSe
 	if !canonicalRequired(request.GetBootId()) {
 		return nil, status.Error(codes.InvalidArgument, "boot_id is required")
 	}
-	credential, err := relayv1.CredentialToProtocol(request.GetCredential())
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, "invalid relay credential")
+	if !canonicalRequired(request.NetworkId) || !canonicalRequired(request.NodeId) {
+		return nil, status.Error(codes.InvalidArgument, "network and node are required")
 	}
-	if err := s.Authorizer.AuthorizeCredential(ctx, credential); err != nil {
-		return nil, mapAuthorizationError(err)
-	}
-	lease, err := s.Store.AcquireSession(ctx, store.Session{NetworkID: credential.NetworkID, NodeID: credential.NodeID, RelayID: request.GetRelayId(), BootID: request.GetBootId()}, s.sessionTTL())
+	lease, err := s.Store.AcquireSession(ctx, store.Session{NetworkID: request.NetworkId, NodeID: request.NodeId, RelayID: request.RelayId, BootID: request.BootId})
 	if err != nil {
 		return nil, mapStoreError(err)
 	}
 	return &relayapi.AcquireSessionResponse{Epoch: lease.Epoch}, nil
 }
 
-func (s *Server) RenewSession(ctx context.Context, request *relayapi.RenewSessionRequest) (*relayapi.RenewSessionResponse, error) {
+func (s *Server) ReconcileSessions(request *relayapi.ReconcileSessionsRequest, stream relayapi.RelayControl_ReconcileSessionsServer) error {
+	ctx := stream.Context()
 	if err := s.authorizeRelayIdentity(ctx, request.GetRelayId()); err != nil {
-		return nil, err
+		return err
 	}
-	lease, err := sessionFromRequest(request)
+	if !canonicalRequired(request.GetBootId()) {
+		return status.Error(codes.InvalidArgument, "boot_id required")
+	}
+	sessions, err := s.Store.BootSessions(ctx, request.RelayId, request.BootId)
 	if err != nil {
-		return nil, err
+		return mapStoreError(err)
 	}
-	credential, err := relayv1.CredentialToProtocol(request.GetCredential())
-	if err != nil || credential.NetworkID != request.GetNetworkId() || credential.NodeID != request.GetNodeId() {
-		return nil, status.Error(codes.InvalidArgument, "invalid relay credential")
+	for _, s := range sessions {
+		if err := stream.Send(&relayapi.SessionRegistration{NetworkId: s.NetworkID, NodeId: s.NodeID, Epoch: s.Epoch}); err != nil {
+			return err
+		}
 	}
-	if err := s.Authorizer.AuthorizeCredential(ctx, credential); err != nil {
-		return nil, mapAuthorizationError(err)
-	}
-	_, err = s.Store.RenewSession(ctx, lease, s.sessionTTL())
-	if err != nil {
-		return nil, mapStoreError(err)
-	}
-	return &relayapi.RenewSessionResponse{}, nil
+	return nil
 }
-
 func (s *Server) ReleaseSession(ctx context.Context, request *relayapi.ReleaseSessionRequest) (*relayapi.ReleaseSessionResponse, error) {
 	if err := s.authorizeRelayIdentity(ctx, request.GetRelayId()); err != nil {
 		return nil, err
@@ -141,15 +132,14 @@ func (s *Server) AuthorizePeer(ctx context.Context, request *relayapi.AuthorizeP
 	if !canonicalRequired(request.GetBootId()) || !canonicalRequired(request.GetPeerId()) || !canonicalRequired(request.GetPeerNetworkId()) || request.GetSourceEpoch() <= 0 {
 		return nil, status.Error(codes.InvalidArgument, "source session and peer identity are required")
 	}
-	credential, err := relayv1.CredentialToProtocol(request.GetCredential())
-	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, "invalid relay credential")
+	if !canonicalRequired(request.NetworkId) || !canonicalRequired(request.NodeId) {
+		return nil, status.Error(codes.InvalidArgument, "source identity required")
 	}
-	source, err := s.Store.ResolveSession(ctx, credential.NetworkID, credential.NodeID, time.Now().UTC())
+	source, err := s.Store.ResolveSession(ctx, request.NetworkId, request.NodeId, time.Now().UTC())
 	if err != nil || source.RelayID != request.GetRelayId() || source.BootID != request.GetBootId() || source.Epoch != request.GetSourceEpoch() {
 		return nil, status.Error(codes.FailedPrecondition, "source relay session is fenced")
 	}
-	if err := s.Authorizer.AuthorizePeer(ctx, credential, request.GetPeerNetworkId(), request.GetPeerId()); err != nil {
+	if err := s.Authorizer.AuthorizePeer(ctx, source.NetworkID, source.NodeID, request.GetPeerNetworkId(), request.GetPeerId()); err != nil {
 		return nil, mapAuthorizationError(err)
 	}
 	destination, err := s.Store.ResolveSession(ctx, request.GetPeerNetworkId(), request.GetPeerId(), time.Now().UTC())
@@ -235,13 +225,6 @@ func (s *Server) instanceTTL() time.Duration {
 	return relayv1.InstanceLeaseTTL
 }
 
-func (s *Server) sessionTTL() time.Duration {
-	if s.SessionTTL > 0 {
-		return s.SessionTTL
-	}
-	return DefaultSessionTTL
-}
-
 func canonicalRequired(value string) bool {
 	return value != "" && value == strings.TrimSpace(value)
 }
@@ -264,4 +247,31 @@ func sessionFromRequest(request sessionRequest) (store.Session, error) {
 		return store.Session{}, status.Error(codes.InvalidArgument, "session identity and epoch are required")
 	}
 	return lease, nil
+}
+
+func (s *Server) WatchAccessChanges(req *relayapi.WatchAccessChangesRequest, stream relayapi.RelayControl_WatchAccessChangesServer) error {
+	ctx := stream.Context()
+	if err := s.authorizeRelayIdentity(ctx, req.GetRelayId()); err != nil {
+		return err
+	}
+	if !canonicalRequired(req.GetBootId()) {
+		return status.Error(codes.InvalidArgument, "invalid boot")
+	}
+	if s.ForwardAccess == nil {
+		return status.Error(codes.Unavailable, "access stream unavailable")
+	}
+	deadline, err := s.Store.InstanceDeadline(ctx, req.RelayId, req.BootId)
+	if err != nil {
+		return mapStoreError(err)
+	}
+	return s.ForwardAccess(ctx, req.AfterRevision, func(data []byte) error {
+		if !time.Now().Before(deadline) {
+			next, err := s.Store.InstanceDeadline(ctx, req.RelayId, req.BootId)
+			if err != nil {
+				return mapStoreError(err)
+			}
+			deadline = next
+		}
+		return stream.Send(&relayapi.WatchAccessChangesResponse{CoordinatorEvent: data})
+	})
 }

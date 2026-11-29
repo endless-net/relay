@@ -357,7 +357,7 @@ func validMessage(message Message, fields map[string]json.RawMessage) bool {
 }
 
 func validCredential(value Credential) bool {
-	return value.DeviceClaims.valid() && encodedSize(base64.RawURLEncoding, value.Signature, 64)
+	return value.valid() && encodedSize(base64.RawURLEncoding, value.Signature, 64)
 }
 
 func validPresentation(fields map[string]json.RawMessage, token Credential, proof DeviceProof) bool {

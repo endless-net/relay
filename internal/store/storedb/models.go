@@ -9,12 +9,12 @@ import (
 )
 
 type NodeSessionLease struct {
-	NetworkID      string
-	NodeID         string
-	RelayID        string
-	BootID         string
-	Epoch          int64
-	LeaseExpiresAt time.Time
+	NetworkID string
+	NodeID    string
+	RelayID   string
+	BootID    string
+	Epoch     int64
+	Released  bool
 }
 
 type RelayInstance struct {

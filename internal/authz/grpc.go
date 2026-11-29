@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"connectrpc.com/connect"
 	coordinatorrelay "github.com/endless-net/coordinator/api/relay/v1"
 	upstream "github.com/endless-net/coordinator/api/relay/v1/upstreamv1connect"
@@ -21,24 +23,8 @@ type GRPCAuthorizer struct {
 	Client upstream.RelayUpstreamServiceClient
 }
 
-func (a GRPCAuthorizer) AuthorizeCredential(ctx context.Context, credential protocolv1.Credential) error {
-	if a.Client == nil {
-		return errors.New("upstream gRPC client is required")
-	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	response, err := a.Client.AuthorizeCredential(ctx, connect.NewRequest(&coordinatorrelay.AuthorizeCredentialRequest{Credential: relayv1.CredentialFromProtocol(credential)}))
-	if err != nil {
-		return authorizationError(err)
-	}
-	if response == nil {
-		return errors.New("upstream authorization response is required")
-	}
-	return relayv1.RejectUnknownFields(response.Msg)
-}
-
-func (a GRPCAuthorizer) AuthorizePeer(ctx context.Context, credential protocolv1.Credential, peerNetworkID, peerID string) error {
-	if !validPeerScope(peerNetworkID, peerID) {
+func (a GRPCAuthorizer) AuthorizePeer(ctx context.Context, networkID, nodeID, peerNetworkID, peerID string) error {
+	if !validPeerScope(networkID, nodeID) || !validPeerScope(peerNetworkID, peerID) {
 		return errors.New("canonical destination network and peer are required")
 	}
 	if a.Client == nil {
@@ -46,7 +32,7 @@ func (a GRPCAuthorizer) AuthorizePeer(ctx context.Context, credential protocolv1
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	response, err := a.Client.AuthorizePeerPair(ctx, connect.NewRequest(&coordinatorrelay.AuthorizePeerPairRequest{Credential: relayv1.CredentialFromProtocol(credential), PeerId: peerID, PeerNetworkId: peerNetworkID}))
+	response, err := a.Client.AuthorizePeerPair(ctx, connect.NewRequest(&coordinatorrelay.AuthorizePeerPairRequest{SourceNetworkId: networkID, SourceNodeId: nodeID, PeerId: peerID, PeerNetworkId: peerNetworkID}))
 	if err != nil {
 		return authorizationError(err)
 	}
@@ -85,4 +71,26 @@ func authorizationError(err error) error {
 	default:
 		return err
 	}
+}
+
+func (a GRPCAuthorizer) ForwardAccess(ctx context.Context, after uint64, send func([]byte) error) error {
+	stream, err := a.Client.WatchAccess(ctx, connect.NewRequest(&coordinatorrelay.WatchAccessRequest{AfterRevision: after}))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stream.Close() }()
+	for stream.Receive() {
+		msg := stream.Msg()
+		if err := relayv1.RejectUnknownFields(msg); err != nil {
+			return err
+		}
+		raw, err := proto.Marshal(msg)
+		if err != nil {
+			return err
+		}
+		if err := send(raw); err != nil {
+			return err
+		}
+	}
+	return stream.Err()
 }

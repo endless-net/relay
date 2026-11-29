@@ -9,20 +9,18 @@ import (
 
 	"connectrpc.com/connect"
 	coordinatorrelay "github.com/endless-net/coordinator/api/relay/v1"
+	upstream "github.com/endless-net/coordinator/api/relay/v1/upstreamv1connect"
 	pb "github.com/endless-net/relay/internal/grpcwire"
 	wire "github.com/endless-net/relay/internal/wire"
 	"google.golang.org/protobuf/encoding/protowire"
 )
 
 type upstreamStub struct {
-	credential func(context.Context, *connect.Request[coordinatorrelay.AuthorizeCredentialRequest]) (*connect.Response[coordinatorrelay.AuthorizeCredentialResponse], error)
-	pair       func(context.Context, *connect.Request[coordinatorrelay.AuthorizePeerPairRequest]) (*connect.Response[coordinatorrelay.AuthorizePeerPairResponse], error)
-	trust      func(context.Context, *connect.Request[coordinatorrelay.GetTrustBundleRequest]) (*connect.Response[coordinatorrelay.GetTrustBundleResponse], error)
+	upstream.RelayUpstreamServiceClient
+	pair  func(context.Context, *connect.Request[coordinatorrelay.AuthorizePeerPairRequest]) (*connect.Response[coordinatorrelay.AuthorizePeerPairResponse], error)
+	trust func(context.Context, *connect.Request[coordinatorrelay.GetTrustBundleRequest]) (*connect.Response[coordinatorrelay.GetTrustBundleResponse], error)
 }
 
-func (s upstreamStub) AuthorizeCredential(ctx context.Context, r *connect.Request[coordinatorrelay.AuthorizeCredentialRequest]) (*connect.Response[coordinatorrelay.AuthorizeCredentialResponse], error) {
-	return s.credential(ctx, r)
-}
 func (s upstreamStub) AuthorizePeerPair(ctx context.Context, r *connect.Request[coordinatorrelay.AuthorizePeerPairRequest]) (*connect.Response[coordinatorrelay.AuthorizePeerPairResponse], error) {
 	return s.pair(ctx, r)
 }
@@ -31,7 +29,6 @@ func (s upstreamStub) GetTrustBundle(ctx context.Context, r *connect.Request[coo
 }
 
 func TestCanonicalUpstreamCarriesContextAndDeadline(t *testing.T) {
-	credential := wire.Credential{Algorithm: wire.CredentialAlgorithm, KeyID: "key", NetworkID: "source", NodeID: "node", ExpiresAt: time.Now().Add(time.Minute), Signature: "fixture"}
 	called := false
 	a := GRPCAuthorizer{Client: upstreamStub{pair: func(ctx context.Context, r *connect.Request[coordinatorrelay.AuthorizePeerPairRequest]) (*connect.Response[coordinatorrelay.AuthorizePeerPairResponse], error) {
 		called = true
@@ -39,36 +36,36 @@ func TestCanonicalUpstreamCarriesContextAndDeadline(t *testing.T) {
 		if !ok || time.Until(deadline) > 2*time.Second {
 			t.Fatal("missing bounded deadline")
 		}
-		if r.Msg.PeerNetworkId != "destination" || r.Msg.PeerId != "peer" || r.Msg.Credential.NetworkId != "source" {
+		if r.Msg.PeerNetworkId != "destination" || r.Msg.PeerId != "peer" || r.Msg.SourceNetworkId != "source" {
 			t.Fatal("context lost")
 		}
 		return connect.NewResponse(&coordinatorrelay.AuthorizePeerPairResponse{}), nil
 	}}}
-	if e := a.AuthorizePeer(t.Context(), credential, "destination", "peer"); e != nil || !called {
+	if e := a.AuthorizePeer(t.Context(), "source", "node", "destination", "peer"); e != nil || !called {
 		t.Fatal(e)
 	}
 	called = false
-	if e := a.AuthorizePeer(t.Context(), credential, " destination", "peer"); e == nil || called {
+	if e := a.AuthorizePeer(t.Context(), "source", "node", " destination", "peer"); e == nil || called {
 		t.Fatal("noncanonical scope reached authority")
 	}
 }
 
 func TestDenyAndUnknownResponsesDoNotGrant(t *testing.T) {
-	a := GRPCAuthorizer{Client: upstreamStub{credential: func(context.Context, *connect.Request[coordinatorrelay.AuthorizeCredentialRequest]) (*connect.Response[coordinatorrelay.AuthorizeCredentialResponse], error) {
+	a := GRPCAuthorizer{Client: upstreamStub{pair: func(context.Context, *connect.Request[coordinatorrelay.AuthorizePeerPairRequest]) (*connect.Response[coordinatorrelay.AuthorizePeerPairResponse], error) {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("deny"))
 	}}}
-	if !errors.Is(a.AuthorizeCredential(t.Context(), wire.Credential{}), ErrDenied) {
+	if !errors.Is(a.AuthorizePeer(t.Context(), "source", "node", "dest", "peer"), ErrDenied) {
 		t.Fatal("deny changed to allow")
 	}
-	a.Client = upstreamStub{credential: func(context.Context, *connect.Request[coordinatorrelay.AuthorizeCredentialRequest]) (*connect.Response[coordinatorrelay.AuthorizeCredentialResponse], error) {
-		r := &coordinatorrelay.AuthorizeCredentialResponse{}
+	a.Client = upstreamStub{pair: func(context.Context, *connect.Request[coordinatorrelay.AuthorizePeerPairRequest]) (*connect.Response[coordinatorrelay.AuthorizePeerPairResponse], error) {
+		r := &coordinatorrelay.AuthorizePeerPairResponse{}
 		r.ProtoReflect().SetUnknown(protowire.AppendVarint(protowire.AppendTag(nil, 99, protowire.VarintType), 1))
 		return connect.NewResponse(r), nil
 	}}
-	if a.AuthorizeCredential(t.Context(), wire.Credential{}) == nil {
+	if a.AuthorizePeer(t.Context(), "source", "node", "dest", "peer") == nil {
 		t.Fatal("unknown response accepted")
 	}
-	if (GRPCAuthorizer{}).AuthorizeCredential(t.Context(), wire.Credential{}) == nil {
+	if (GRPCAuthorizer{}).AuthorizePeer(t.Context(), "source", "node", "dest", "peer") == nil {
 		t.Fatal("missing authority granted")
 	}
 }

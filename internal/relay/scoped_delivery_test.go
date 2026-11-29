@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	device "github.com/endless-net/relay/api/wire"
+
 	protocolv1 "github.com/endless-net/relay/internal/wire"
 )
 
@@ -22,7 +24,7 @@ func TestCrossNetworkDeliveryPreservesIdentityAndDeniesSubstitution(t *testing.T
 	control.mu.Lock()
 	lease := control.sessions["destination/same-node"]
 	control.mu.Unlock()
-	control.authorizeHook = func(_ context.Context, credential protocolv1.Credential, epoch int64, networkID, nodeID string) (PeerRoute, error) {
+	control.authorizeHook = func(_ context.Context, credential device.Credential, epoch int64, networkID, nodeID string) (PeerRoute, error) {
 		if credential.NetworkID != "source" || credential.NodeID != "same-node" || epoch <= 0 || networkID != "destination" || nodeID != "same-node" {
 			return PeerRoute{}, errors.New("pair denied")
 		}

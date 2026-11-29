@@ -30,6 +30,7 @@ import (
 )
 
 type Runtime struct {
+	access          *relaycontrol.AccessProjection
 	c               Config
 	ctx             context.Context
 	cancel          context.CancelFunc
@@ -115,13 +116,13 @@ func (r *Runtime) Start(ctx context.Context) (result error) {
 			return errors.New("upstream_tls")
 		}
 		transport := &http.Transport{TLSClientConfig: upstreamTLS, DialTLSContext: tlsconfig.HTTPDialTLS(upstreamTLS), ForceAttemptHTTP2: true, MaxConnsPerHost: 128, MaxIdleConnsPerHost: 16, IdleConnTimeout: 10 * time.Second, TLSHandshakeTimeout: 2 * time.Second, ResponseHeaderTimeout: 2 * time.Second}
-		r.httpClient = &http.Client{Transport: traceTransport{transport}, Timeout: 2 * time.Second}
+		r.httpClient = &http.Client{Transport: traceTransport{transport}}
 		a := authz.GRPCAuthorizer{Client: upstream.NewRelayUpstreamServiceClient(r.httpClient, r.c.Upstream, connect.WithReadMaxBytes(147456), connect.WithSendMaxBytes(147456))}
 		if _, e = a.RelayTrustBundle(ctx); e != nil {
 			return errors.New("trust_unavailable")
 		}
-		r.grpc = grpc.NewServer(grpc.Creds(tlsconfig.GRPCCredentials(serverTLS)), grpc.ConnectionTimeout(5*time.Second), grpc.MaxRecvMsgSize(147456), grpc.MaxConcurrentStreams(128), grpc.ChainUnaryInterceptor(r.unary, pb.RejectUnknownUnaryServerInterceptor, r.requireRegistry))
-		relayapi.RegisterRelayControlServer(r.grpc, &relaycoordinator.Server{Store: r.db, Authorizer: a})
+		r.grpc = grpc.NewServer(grpc.Creds(tlsconfig.GRPCCredentials(serverTLS)), grpc.ConnectionTimeout(5*time.Second), grpc.MaxRecvMsgSize(147456), grpc.MaxConcurrentStreams(128), grpc.ChainUnaryInterceptor(r.unary, pb.RejectUnknownUnaryServerInterceptor, r.requireRegistry), grpc.StreamInterceptor(pb.RejectUnknownStreamServerInterceptor))
+		relayapi.RegisterRelayControlServer(r.grpc, &relaycoordinator.Server{Store: r.db, Authorizer: a, ForwardAccess: a.ForwardAccess})
 		listener, e := r.listen(ctx, r.c.ControlListen, 64)
 		if e != nil {
 			return e
@@ -178,10 +179,13 @@ func (r *Runtime) Start(ctx context.Context) (result error) {
 			return errors.New("public_tls")
 		}
 		r.control = &relaycontrol.Client{RelayID: r.c.ID, BootID: boot, MeshAddr: r.c.MeshAddress, Control: relayapi.NewRelayControlClient(r.client)}
-		r.data = &relay.Server{Addr: r.c.Listen, TLSConfig: publicTLS, RelayID: r.c.ID, TrustBundleProvider: r.control.TrustBundle, Control: r.control, Metrics: r.stats, AuthTimeout: 5 * time.Second, QueueBudget: &budget.Bytes{Limit: 64 << 20}}
+		projection := new(relaycontrol.AccessProjection)
+		r.access = projection
+		r.data = &relay.Server{DeviceIssuer: r.c.DeviceIssuer, PublicEndpoint: r.c.PublicEndpoint, AccessAllowed: projection.Allowed, AccessExisting: projection.PermitsExisting, Addr: r.c.Listen, TLSConfig: publicTLS, RelayID: r.c.ID, TrustBundleProvider: r.control.TrustBundle, Control: r.control, Metrics: r.stats, AuthTimeout: 5 * time.Second, QueueBudget: &budget.Bytes{Limit: 64 << 20}}
 		r.mesh = mesh.NewManager(r.ctx, r.c.ID, boot, peerTLS, r.data.DeliverRemote)
 		r.mesh.QueueBudget = r.data.QueueBudget
 		r.data.Mesh = r.mesh
+		r.control.Reconcile = r.data.Reconcile
 		r.control.Peers = r.mesh
 		r.grpc = grpc.NewServer(grpc.Creds(tlsconfig.GRPCCredentials(serverTLS)), grpc.ConnectionTimeout(5*time.Second), grpc.MaxRecvMsgSize(147456), grpc.MaxConcurrentStreams(1), grpc.StreamInterceptor(pb.RejectUnknownStreamServerInterceptor))
 		relayapi.RegisterRelayMeshServer(r.grpc, r.mesh)
@@ -203,6 +207,7 @@ func (r *Runtime) Start(ctx context.Context) (result error) {
 				}
 			}
 		}
+		r.worker("access_failed", func() error { return r.control.RunAccess(r.ctx, projection, r.data.EnforceAccess) })
 		r.worker("dataplane_failed", func() error { return r.data.ListenAndServe(r.ctx) })
 		for !r.data.Ready() {
 			select {
@@ -270,7 +275,7 @@ func (r *Runtime) Ready() bool {
 		return false
 	}
 	if r.control != nil {
-		if !r.control.Ready() {
+		if r.access == nil || !r.access.Ready() || !r.control.Ready() {
 			return false
 		}
 		if _, e := r.control.TrustBundle(); e != nil {

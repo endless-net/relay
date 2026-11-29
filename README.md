@@ -5,9 +5,11 @@ Runtime009 содержит две роли одного producer:
 - `relay-coordinator`: registry, leases, durable epochs и направленная авторизация через Network Coordinator.
 - `relay`: публичные `relay-v1-tls` sessions и прямой mesh с конечными Relay.
 
-Схемы/SDK — в [api](api/README.md). Published pins: `relay/api v0.2.0`,
-`coordinator/api v0.1.0`, без replace. API/runtime версии независимы.
+Схемы/SDK — в [api](api/README.md). Published pins: `relay/api v0.6.0`,
+`coordinator/api v0.62.0`, без replace. API/runtime версии независимы.
 Целевая среда — Linux amd64; конфигурация не выполняет deployment.
+
+При подключении Relay проверяет подпись и срок токена, права и подпись устройства для данного TLS-соединения. После синхронизации состояния доступа Relay принимает новые подключения. Клиент может предъявить обновлённый токен в открытом соединении и получить подтверждение с новым сроком. При истечении токена или получении события блокировки Relay закрывает затронутые соединения.
 
 ## Конфигурация и команды
 
@@ -16,6 +18,8 @@ Runtime009 содержит две роли одного producer:
 | Переменная | Роль / смысл |
 | --- | --- |
 | ENDLESSNET_RELAY_LISTEN | Dataplane public TLS address, default :9443 |
+| ENDLESSNET_RELAY_DEVICE_ISSUER | HTTPS origin издателя токена устройства, который принимает Relay |
+| ENDLESSNET_RELAY_PUBLIC_ENDPOINT | Публичный host:port Relay, к которому клиент привязывает подпись устройства |
 | ENDLESSNET_RELAY_MESH_LISTEN | Dataplane mesh address, default :9444 |
 | ENDLESSNET_RELAY_MESH_ADDRESS | Обязательный advertised mesh host:port |
 | ENDLESSNET_RELAY_ID | Стабильный уникальный ID dataplane, одна path component |

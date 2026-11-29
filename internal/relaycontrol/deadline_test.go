@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	device "github.com/endless-net/relay/api/wire"
+
 	wire "github.com/endless-net/relay/internal/wire"
 )
 
@@ -16,7 +18,7 @@ func TestAuthorizationDeadlineIncludesEveryCurrentAuthorityBound(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			credential := wire.Credential{KeyID: bundle.ActiveKeyID, ExpiresAt: now.Add(time.Minute)}
+			credential := device.Credential{DeviceClaims: device.DeviceClaims{KeyID: bundle.ActiveKeyID, ExpiresAt: now.Add(time.Minute)}}
 			client := &Client{trustAt: now, leaseExpires: now.Add(30 * time.Second), trustBundle: bundle}
 			limit := now.Add(500 * time.Millisecond)
 			switch name {
@@ -25,7 +27,7 @@ func TestAuthorizationDeadlineIncludesEveryCurrentAuthorityBound(t *testing.T) {
 			case "instance":
 				client.leaseExpires = limit
 			case "credential":
-				credential.ExpiresAt = limit.Add(time.Second)
+				credential.ExpiresAt = limit
 			case "key":
 				expiry := limit.Add(time.Second)
 				client.trustBundle.Keys[0].NotAfter = &expiry

@@ -19,7 +19,7 @@ func TestControlTracePreservesParentAndRedactsFailure(t *testing.T) {
 	defer func() { _ = provider.Shutdown(context.Background()) }()
 	r := &Runtime{telemetry: &telemetry{tracer: provider.Tracer("fixture"), queue: make(chan event, 1)}}
 	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs("traceparent", "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"))
-	_, err := r.unary(ctx, nil, &grpc.UnaryServerInfo{FullMethod: "/fixture/RenewSession"}, func(context.Context, any) (any, error) { return nil, errors.New("private-dsn-credential") })
+	_, err := r.unary(ctx, nil, &grpc.UnaryServerInfo{FullMethod: "/fixture/AcquireSession"}, func(context.Context, any) (any, error) { return nil, errors.New("private-dsn-credential") })
 	if err == nil {
 		t.Fatal("handler failure hidden")
 	}

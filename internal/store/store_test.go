@@ -15,25 +15,25 @@ func TestMemorySessionEpochFencesPreviousOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	first, err := storage.AcquireSession(ctx, Session{NetworkID: "network", NodeID: "node", RelayID: "relay-a", BootID: "boot-a"}, 15*time.Second)
+	first, err := storage.AcquireSession(ctx, Session{NetworkID: "network", NodeID: "node", RelayID: "relay-a", BootID: "boot-a"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := storage.AcquireSession(ctx, Session{NetworkID: "network", NodeID: "node", RelayID: "relay-b", BootID: "boot-b"}, 15*time.Second); !errors.Is(err, ErrSessionFenced) {
+	if _, err := storage.AcquireSession(ctx, Session{NetworkID: "network", NodeID: "node", RelayID: "relay-b", BootID: "boot-b"}); !errors.Is(err, ErrSessionFenced) {
 		t.Fatalf("live takeover: %v", err)
 	}
 	if err := storage.ReleaseSession(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	second, err := storage.AcquireSession(ctx, Session{NetworkID: "network", NodeID: "node", RelayID: "relay-b", BootID: "boot-b"}, 15*time.Second)
+	second, err := storage.AcquireSession(ctx, Session{NetworkID: "network", NodeID: "node", RelayID: "relay-b", BootID: "boot-b"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if second.Epoch != first.Epoch+1 {
 		t.Fatalf("second epoch = %d, want %d", second.Epoch, first.Epoch+1)
 	}
-	if _, err := storage.RenewSession(ctx, first, 15*time.Second); !errors.Is(err, ErrSessionFenced) {
-		t.Fatalf("old owner renewal error = %v", err)
+	if err := storage.ReleaseSession(ctx, first); err != nil {
+		t.Fatalf("late release error = %v", err)
 	}
 	resolved, err := storage.ResolveSession(ctx, "network", "node", time.Now())
 	if err != nil {

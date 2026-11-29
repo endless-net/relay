@@ -8,8 +8,9 @@ import (
 	"errors"
 	"time"
 
+	device "github.com/endless-net/relay/api/wire"
+
 	"github.com/endless-net/relay/internal/relay"
-	wire "github.com/endless-net/relay/internal/wire"
 )
 
 type routeEntry struct {
@@ -17,12 +18,12 @@ type routeEntry struct {
 	started time.Time
 }
 
-func (c *Client) AuthorizePeer(ctx context.Context, credential wire.Credential, epoch int64, network, node string) (relay.PeerRoute, error) {
+func (c *Client) AuthorizePeer(ctx context.Context, credential device.Credential, epoch int64, network, node string) (relay.PeerRoute, error) {
 	if e := ctx.Err(); e != nil {
 		return relay.PeerRoute{}, e
 	}
 	raw, _ := json.Marshal(struct {
-		Credential    wire.Credential
+		Credential    device.Credential
 		Epoch         int64
 		Network, Node string
 	}{credential, epoch, network, node})

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	device "github.com/endless-net/relay/api/wire"
+
 	wire "github.com/endless-net/relay/internal/wire"
 )
 
@@ -16,7 +18,7 @@ func TestPairAuthorityOutageDoesNotRevokeValidSession(t *testing.T) {
 	server, roots, key, control, cancel, done := startRelayForTest(t, 5*time.Second)
 	defer stopRelayForTest(t, cancel, done)
 	var requests atomic.Int64
-	control.authorizeHook = func(context.Context, wire.Credential, int64, string, string) (PeerRoute, error) {
+	control.authorizeHook = func(context.Context, device.Credential, int64, string, string) (PeerRoute, error) {
 		if requests.Add(1) == 1 {
 			return PeerRoute{}, ErrControlUnavailable
 		}

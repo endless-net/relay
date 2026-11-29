@@ -40,11 +40,11 @@ func TestPostgresDurableOwnership(t *testing.T) {
 		t.Fatal(e)
 	}
 	identity := Session{NetworkID: "n", NodeID: "node", RelayID: "r", BootID: "boot"}
-	first, e := s.AcquireSession(ctx, identity, 15*time.Second)
+	first, e := s.AcquireSession(ctx, identity)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = s.AcquireSession(ctx, identity, 15*time.Second); !errors.Is(e, ErrSessionFenced) {
+	if _, e = s.AcquireSession(ctx, identity); !errors.Is(e, ErrSessionFenced) {
 		t.Fatalf("live takeover %v", e)
 	}
 	if e = s.ReleaseSession(ctx, first); e != nil {
@@ -56,7 +56,7 @@ func TestPostgresDurableOwnership(t *testing.T) {
 		t.Fatal("restart failed")
 	}
 	defer restarted.Close()
-	second, e := restarted.AcquireSession(ctx, identity, 15*time.Second)
+	second, e := restarted.AcquireSession(ctx, identity)
 	if e != nil || second.Epoch <= first.Epoch {
 		t.Fatal("epoch lost on restart")
 	}
@@ -85,7 +85,7 @@ func TestPostgresDurableOwnership(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 20 {
 		wg.Go(func() {
-			_, err := restarted.AcquireSession(ctx, Session{NetworkID: "concurrent", NodeID: "node", RelayID: "r", BootID: "boot"}, 15*time.Second)
+			_, err := restarted.AcquireSession(ctx, Session{NetworkID: "concurrent", NodeID: "node", RelayID: "r", BootID: "boot"})
 			if err == nil {
 				won.Add(1)
 			} else if !errors.Is(err, ErrSessionFenced) {

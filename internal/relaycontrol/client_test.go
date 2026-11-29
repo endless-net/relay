@@ -21,7 +21,7 @@ func TestEveryUnaryResponseRejectsUnknownProtobufFields(t *testing.T) {
 		&relayapi.RegisterInstanceResponse{},
 		&relayapi.HeartbeatInstanceResponse{},
 		&relayapi.AcquireSessionResponse{},
-		&relayapi.RenewSessionResponse{},
+
 		&relayapi.ReleaseSessionResponse{},
 		&relayapi.AuthorizePeerResponse{},
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	relayapi "github.com/endless-net/relay/api/relay/v1"
@@ -50,31 +49,6 @@ func (s *rejectUnknownServerStream) RecvMsg(target any) error {
 		return status.Error(codes.InvalidArgument, err.Error())
 	}
 	return nil
-}
-
-func CredentialFromProtocol(credential protocolv1.Credential) *relayapi.Credential {
-	return &relayapi.Credential{
-		Algorithm:         credential.Algorithm,
-		KeyId:             credential.KeyID,
-		NetworkId:         credential.NetworkID,
-		NodeId:            credential.NodeID,
-		ExpiresAtUnixNano: credential.ExpiresAt.UTC().UnixNano(),
-		Signature:         credential.Signature,
-	}
-}
-
-func CredentialToProtocol(credential *relayapi.Credential) (protocolv1.Credential, error) {
-	if credential == nil || !canonicalRequired(credential.GetAlgorithm()) || !canonicalRequired(credential.GetKeyId()) || !canonicalRequired(credential.GetNetworkId()) || !canonicalRequired(credential.GetNodeId()) || !canonicalRequired(credential.GetSignature()) || credential.GetExpiresAtUnixNano() <= 0 {
-		return protocolv1.Credential{}, errors.New("invalid relay credential")
-	}
-	return protocolv1.Credential{
-		Algorithm: credential.GetAlgorithm(),
-		KeyID:     credential.GetKeyId(),
-		NetworkID: credential.GetNetworkId(),
-		NodeID:    credential.GetNodeId(),
-		ExpiresAt: time.Unix(0, credential.GetExpiresAtUnixNano()).UTC(),
-		Signature: credential.GetSignature(),
-	}, nil
 }
 
 func TrustBundleFromProtocol(bundle protocolv1.SigningTrustBundle) *relayapi.SigningTrustBundle {
@@ -147,8 +121,4 @@ func rejectUnknownMessage(message protoreflect.Message, path string) error {
 		return result == nil
 	})
 	return result
-}
-
-func canonicalRequired(value string) bool {
-	return value != "" && value == strings.TrimSpace(value)
 }

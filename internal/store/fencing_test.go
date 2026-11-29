@@ -38,14 +38,14 @@ func checkReleasedEpoch(t *testing.T, s Store) {
 		t.Fatal(err)
 	}
 	identity := Session{NetworkID: "n", NodeID: "node", RelayID: "r", BootID: "b"}
-	first, err := s.AcquireSession(ctx, identity, time.Minute)
+	first, err := s.AcquireSession(ctx, identity)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = s.ReleaseSession(ctx, first); err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.AcquireSession(ctx, identity, time.Minute)
+	second, err := s.AcquireSession(ctx, identity)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestRegressionResolveRejectsReplacedInstanceBoot(t *testing.T) {
 	if _, _, err := s.RegisterInstance(ctx, Instance{RelayID: "r", BootID: "old", MeshAddr: "r:9444"}, time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.AcquireSession(ctx, Session{NetworkID: "n", NodeID: "node", RelayID: "r", BootID: "old"}, time.Minute); err != nil {
+	if _, err := s.AcquireSession(ctx, Session{NetworkID: "n", NodeID: "node", RelayID: "r", BootID: "old"}); err != nil {
 		t.Fatal(err)
 	}
 	prior := s.instances["r"]
@@ -79,19 +79,34 @@ func TestRegressionResolveRejectsReplacedInstanceBoot(t *testing.T) {
 	}
 }
 
-func TestExpiredSessionCannotRenew(t *testing.T) {
-	ctx := context.Background()
+func TestSessionsFollowInstanceLifetime(t *testing.T) {
+	ctx := t.Context()
 	s := NewMemory()
 	_, _, err := s.RegisterInstance(ctx, Instance{RelayID: "r", BootID: "b", MeshAddr: "r:9444"}, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
-	old, err := s.AcquireSession(ctx, Session{NetworkID: "n", NodeID: "node", RelayID: "r", BootID: "b"}, -time.Second)
+	registration, err := s.AcquireSession(ctx, Session{RelayID: "r", BootID: "b", NodeID: "node", NetworkID: "net"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.RenewSession(ctx, old, time.Minute); err == nil {
-		t.Fatal("expired session renewed")
+	if _, _, err := s.HeartbeatInstance(ctx, "r", "b", 2*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.ResolveSession(ctx, "net", "node", time.Now().Add(time.Hour)); err != nil || got != registration {
+		t.Fatal("session lost after instance heartbeat", got, err)
+	}
+	if rows, err := s.BootSessions(ctx, "r", "b"); err != nil || len(rows) != 1 || rows[0] != registration {
+		t.Fatal("registration missing from inventory", rows, err)
+	}
+	if rows, err := s.BootSessions(ctx, "r", "obsolete"); !errors.Is(err, ErrFenced) || len(rows) != 0 {
+		t.Fatal("unknown boot obtained inventory")
+	}
+	if err := s.ReleaseSession(ctx, registration); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := s.BootSessions(ctx, "r", "b"); err != nil || len(rows) != 0 {
+		t.Fatal("released registration still listed")
 	}
 }
 
@@ -114,7 +129,7 @@ func checkConcurrentEpochs(t *testing.T, s Store) {
 			if i%2 == 1 {
 				id = "concurrent-b"
 			}
-			session, err := s.AcquireSession(ctx, Session{NetworkID: "concurrent", NodeID: "node", RelayID: id, BootID: "boot"}, time.Minute)
+			session, err := s.AcquireSession(ctx, Session{NetworkID: "concurrent", NodeID: "node", RelayID: id, BootID: "boot"})
 			if err != nil {
 				if !errors.Is(err, ErrSessionFenced) {
 					t.Errorf("concurrent acquire: %v", err)
@@ -145,7 +160,7 @@ func TestMemoryEpochOverflowAndInstanceExpiry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := s.AcquireSession(ctx, Session{NetworkID: "n", NodeID: "node", RelayID: "r", BootID: "b"}, time.Hour)
+	session, err := s.AcquireSession(ctx, Session{NetworkID: "n", NodeID: "node", RelayID: "r", BootID: "b"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +171,7 @@ func TestMemoryEpochOverflowAndInstanceExpiry(t *testing.T) {
 	for key := range s.sessions {
 		s.sessions[key] = session
 	}
-	if _, err = s.AcquireSession(ctx, session, time.Minute); err == nil {
+	if _, err = s.AcquireSession(ctx, session); err == nil {
 		t.Fatal("overflow accepted")
 	}
 }

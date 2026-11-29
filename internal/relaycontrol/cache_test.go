@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	device "github.com/endless-net/relay/api/wire"
+
 	relayapi "github.com/endless-net/relay/api/relay/v1"
 	pb "github.com/endless-net/relay/internal/grpcwire"
 	wire "github.com/endless-net/relay/internal/wire"
@@ -24,7 +26,7 @@ type pairControl struct {
 
 func (s *pairControl) AuthorizePeer(_ context.Context, r *relayapi.AuthorizePeerRequest, _ ...grpc.CallOption) (*relayapi.AuthorizePeerResponse, error) {
 	s.calls++
-	if s.deny || r.Credential.KeyId != s.key {
+	if s.deny || r.NodeId != "a" {
 		return nil, status.Error(codes.PermissionDenied, "denied")
 	}
 	return &relayapi.AuthorizePeerResponse{DestinationRelayId: "b", DestinationBootId: "bb", DestinationEpoch: 1}, nil
@@ -41,7 +43,7 @@ func TestCacheBindsWholeCredentialAndInvalidatesDeny(t *testing.T) {
 	if e = c.acceptCoordinatorState(nil, now.Add(30*time.Second).UnixNano(), pb.TrustBundleFromProtocol(bundle), now); e != nil {
 		t.Fatal(e)
 	}
-	credential := wire.Credential{Algorithm: wire.CredentialAlgorithm, KeyID: bundle.ActiveKeyID, NetworkID: "n", NodeID: "a", Signature: "fixture", ExpiresAt: now.Add(time.Minute)}
+	credential := device.Credential{DeviceClaims: device.DeviceClaims{Algorithm: device.CredentialAlgorithm, KeyID: bundle.ActiveKeyID, NetworkID: "n", NodeID: "a", ExpiresAt: now.Add(time.Minute)}, Signature: "fixture"}
 	route, e := c.AuthorizePeer(t.Context(), credential, 1, "n", "b")
 	if e != nil || !route.Valid() {
 		t.Fatal("initial grant", e)
@@ -50,7 +52,7 @@ func TestCacheBindsWholeCredentialAndInvalidatesDeny(t *testing.T) {
 		t.Fatal("cache miss")
 	}
 	tampered := credential
-	tampered.KeyID = "foreign"
+	tampered.NodeID = "foreign"
 	if _, e = c.AuthorizePeer(t.Context(), tampered, 1, "n", "b"); e == nil || backend.calls != 2 {
 		t.Fatal("credential fields not bound")
 	}

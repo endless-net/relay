@@ -4,7 +4,6 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -17,42 +16,17 @@ const (
 	MaxFramePayloadBytes      = 64 * 1024
 	MinHeartbeatIntervalMS    = 100
 	MaxHeartbeatIntervalMS    = 30_000
-	CredentialAlgorithm       = "ed25519-relay-credential-v3"
-	credentialSchemaVersion   = 3
 	SigningTrustBundleVersion = 1
 	SigningKeyEd25519         = "ed25519"
 )
 
 const (
-	MessageClientHello = "client_hello"
 	MessageReady       = "ready"
 	MessageClientFrame = "client_frame"
 	MessageServerFrame = "server_frame"
 	MessageError       = "error"
 	MessageHeartbeat   = "heartbeat"
 )
-
-type Credential struct {
-	Algorithm string    `json:"algorithm"`
-	KeyID     string    `json:"key_id"`
-	NetworkID string    `json:"network_id"`
-	NodeID    string    `json:"node_id"`
-	ExpiresAt time.Time `json:"expires_at"`
-	Signature string    `json:"signature"`
-}
-
-func (c *Credential) UnmarshalJSON(raw []byte) error {
-	if err := CheckJSON(raw); err != nil {
-		return err
-	}
-	type credentialJSON Credential
-	var decoded credentialJSON
-	if err := decodeCheckedJSON(raw, &decoded); err != nil {
-		return err
-	}
-	*c = Credential(decoded)
-	return nil
-}
 
 func DecodeStrict(raw []byte, target any) error {
 	if err := CheckJSON(raw); err != nil {
@@ -62,92 +36,6 @@ func DecodeStrict(raw []byte, target any) error {
 		return err
 	}
 	return decodeCheckedJSON(raw, target)
-}
-
-type credentialPayload struct {
-	Schema    int       `json:"schema"`
-	KeyID     string    `json:"key_id"`
-	NetworkID string    `json:"network_id"`
-	NodeID    string    `json:"node_id"`
-	ExpiresAt time.Time `json:"expires_at"`
-}
-
-func CredentialFromSignature(publicKey ed25519.PublicKey, networkID, nodeID string, expiresAt time.Time, signature []byte) (*Credential, error) {
-	if len(publicKey) != ed25519.PublicKeySize {
-		return nil, errors.New("invalid relay credential public key")
-	}
-	if len(signature) != ed25519.SignatureSize {
-		return nil, errors.New("invalid relay credential signature")
-	}
-	publicKeyText := base64.RawURLEncoding.EncodeToString(publicKey)
-	keyID, err := SigningKeyID(publicKeyText)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := SigningPayload(keyID, networkID, nodeID, expiresAt); err != nil {
-		return nil, err
-	}
-	return &Credential{Algorithm: CredentialAlgorithm, KeyID: keyID, NetworkID: networkID, NodeID: nodeID, ExpiresAt: expiresAt.UTC(), Signature: base64.RawURLEncoding.EncodeToString(signature)}, nil
-}
-
-func Verify(credential Credential, trustedPublicKey string, now time.Time) error {
-	if credential.Algorithm != CredentialAlgorithm {
-		return errors.New("unsupported relay credential algorithm")
-	}
-	if !isCanonicalRequired(credential.NetworkID) || !isCanonicalRequired(credential.NodeID) {
-		return errors.New("relay credential is missing identity")
-	}
-	if !isCanonicalRequired(credential.KeyID) {
-		return errors.New("relay credential key id is missing")
-	}
-	if !now.Before(credential.ExpiresAt) {
-		return errors.New("relay credential is expired")
-	}
-	publicKey := strings.TrimSpace(trustedPublicKey)
-	keyID, err := SigningKeyID(publicKey)
-	if err != nil {
-		return err
-	}
-	if credential.KeyID != keyID {
-		return errors.New("relay credential key id mismatch")
-	}
-	publicKeyRaw, err := base64.RawURLEncoding.DecodeString(publicKey)
-	if err != nil || len(publicKeyRaw) != ed25519.PublicKeySize {
-		return errors.New("invalid relay credential public key")
-	}
-	signatureRaw, err := base64.RawURLEncoding.DecodeString(credential.Signature)
-	if err != nil || len(signatureRaw) != ed25519.SignatureSize {
-		return errors.New("invalid relay credential signature")
-	}
-	payload, err := SigningPayload(credential.KeyID, credential.NetworkID, credential.NodeID, credential.ExpiresAt)
-	if err != nil {
-		return err
-	}
-	if !ed25519.Verify(ed25519.PublicKey(publicKeyRaw), payload, signatureRaw) {
-		return errors.New("relay credential signature verification failed")
-	}
-	return nil
-}
-
-func SigningPayloadForPublicKey(publicKey ed25519.PublicKey, networkID, nodeID string, expiresAt time.Time) ([]byte, error) {
-	if len(publicKey) != ed25519.PublicKeySize {
-		return nil, errors.New("invalid relay credential public key")
-	}
-	keyID, err := SigningKeyID(base64.RawURLEncoding.EncodeToString(publicKey))
-	if err != nil {
-		return nil, err
-	}
-	return SigningPayload(keyID, networkID, nodeID, expiresAt)
-}
-
-func SigningPayload(keyID, networkID, nodeID string, expiresAt time.Time) ([]byte, error) {
-	if !isCanonicalRequired(keyID) {
-		return nil, errors.New("relay credential key id is required")
-	}
-	if !isCanonicalRequired(networkID) || !isCanonicalRequired(nodeID) {
-		return nil, errors.New("relay credential identity is required")
-	}
-	return json.Marshal(credentialPayload{Schema: credentialSchemaVersion, KeyID: keyID, NetworkID: networkID, NodeID: nodeID, ExpiresAt: expiresAt.UTC()})
 }
 
 func SigningKeyID(publicKey string) (string, error) {
@@ -227,23 +115,6 @@ func (b SigningTrustBundle) Resolve(keyID string, at time.Time) (SigningTrustKey
 		return key, nil
 	}
 	return SigningTrustKey{}, fmt.Errorf("relay signing key id %s is not trusted", keyID)
-}
-
-type ClientHello struct {
-	Type                string     `json:"type"`
-	ProtocolVersion     int        `json:"protocol_version"`
-	Credential          Credential `json:"credential"`
-	HeartbeatIntervalMS int        `json:"heartbeat_interval_ms,omitempty"`
-}
-
-func (m ClientHello) Validate() error {
-	if m.Type != MessageClientHello || m.ProtocolVersion != Version {
-		return errors.New("unsupported relay protocol")
-	}
-	if m.HeartbeatIntervalMS != 0 && (m.HeartbeatIntervalMS < MinHeartbeatIntervalMS || m.HeartbeatIntervalMS > MaxHeartbeatIntervalMS) {
-		return errors.New("relay heartbeat interval is out of range")
-	}
-	return nil
 }
 
 type ClientFrame struct {

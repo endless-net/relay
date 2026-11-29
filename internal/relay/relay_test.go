@@ -25,30 +25,32 @@ import (
 
 	"github.com/endless-net/relay/internal/testkit"
 
+	device "github.com/endless-net/relay/api/wire"
+
 	protocolv1 "github.com/endless-net/relay/internal/wire"
 )
 
 type testControl struct {
+	blocked       atomic.Bool
 	mu            sync.Mutex
 	nextEpoch     int64
 	sessions      map[string]SessionLease
-	acquireHook   func(context.Context, protocolv1.Credential) (SessionLease, error)
-	renewHook     func(context.Context, SessionLease) error
-	authorizeHook func(context.Context, protocolv1.Credential, int64, string, string) (PeerRoute, error)
+	acquireHook   func(context.Context, device.Credential) (SessionLease, error)
+	authorizeHook func(context.Context, device.Credential, int64, string, string) (PeerRoute, error)
 }
 
-func (c *testControl) AuthorizationDeadline(credential protocolv1.Credential) time.Time {
-	return credential.ExpiresAt.Add(-time.Second)
+func (c *testControl) AuthorizationDeadline(credential device.Credential) time.Time {
+	return credential.ExpiresAt
 }
 
-func (c *testControl) AcquireSession(ctx context.Context, credential protocolv1.Credential) (SessionLease, error) {
+func (c *testControl) AcquireSession(ctx context.Context, credential device.Credential) (SessionLease, error) {
 	if c.acquireHook != nil {
 		return c.acquireHook(ctx, credential)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.nextEpoch++
-	lease := SessionLease{NetworkID: credential.NetworkID, NodeID: credential.NodeID, RelayID: "relay-test", BootID: "boot-test", Epoch: c.nextEpoch, Credential: credential}
+	lease := SessionLease{NetworkID: credential.NetworkID, NodeID: credential.NodeID, RelayID: "relay-test", BootID: "boot-test", Epoch: c.nextEpoch}
 	if c.sessions == nil {
 		c.sessions = make(map[string]SessionLease)
 	}
@@ -56,16 +58,9 @@ func (c *testControl) AcquireSession(ctx context.Context, credential protocolv1.
 	return lease, nil
 }
 
-func (c *testControl) RenewSession(ctx context.Context, lease SessionLease) error {
-	if c.renewHook != nil {
-		return c.renewHook(ctx, lease)
-	}
-	return nil
-}
-
 func (c *testControl) ReleaseSession(context.Context, SessionLease) error { return nil }
 
-func (c *testControl) AuthorizePeer(ctx context.Context, credential protocolv1.Credential, sourceEpoch int64, peerNetworkID, peerID string) (PeerRoute, error) {
+func (c *testControl) AuthorizePeer(ctx context.Context, credential device.Credential, sourceEpoch int64, peerNetworkID, peerID string) (PeerRoute, error) {
 	if c.authorizeHook != nil {
 		return c.authorizeHook(ctx, credential, sourceEpoch, peerNetworkID, peerID)
 	}
@@ -86,7 +81,7 @@ func (*testMesh) Forward(context.Context, PeerRoute, string, string, string, str
 
 func TestNewServerRequiresProductionDependencies(t *testing.T) {
 	certificate, _ := tlsCertificateForTest(t)
-	valid := ServerConfig{
+	valid := ServerConfig{DeviceIssuer: "https://control.test", PublicEndpoint: "edge.test:443", AccessAllowed: func(device.Credential) bool { return true }, AccessExisting: func(device.Credential) bool { return true },
 		Addr:                "127.0.0.1:1",
 		TLSConfig:           &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13},
 		RelayID:             "relay-test",
@@ -135,8 +130,8 @@ func TestRelayRequiresExplicitVersionAndForwardsOverTLS13(t *testing.T) {
 	defer stopRelayForTest(t, cancel, done)
 
 	unversioned := dialTLSForTest(t, server.Addr, roots)
-	credential := signCredentialForTest(t, privateKey, "network", "legacy")
-	if err := json.NewEncoder(unversioned).Encode(protocolv1.ClientHello{Credential: credential}); err != nil {
+	credential, _ := signedForSocket(t, unversioned, privateKey, "network", "legacy", 1, time.Now().Add(time.Hour))
+	if err := json.NewEncoder(unversioned).Encode(device.ClientHello{Credential: credential}); err != nil {
 		t.Fatal(err)
 	}
 	var protocolError protocolv1.Error
@@ -191,15 +186,15 @@ func TestRelayEmitsRequestedHeartbeat(t *testing.T) {
 func TestRelayAcquireSessionUsesAuthTimeout(t *testing.T) {
 	server, roots, privateKey, control, cancel, done := startRelayForTest(t, 50*time.Millisecond)
 	defer stopRelayForTest(t, cancel, done)
-	control.acquireHook = func(ctx context.Context, _ protocolv1.Credential) (SessionLease, error) {
+	control.acquireHook = func(ctx context.Context, _ device.Credential) (SessionLease, error) {
 		<-ctx.Done()
 		return SessionLease{}, ctx.Err()
 	}
 	connection := dialTLSForTest(t, server.Addr, roots)
 	defer func() { _ = connection.Close() }()
-	credential := signCredentialForTest(t, privateKey, "network", "node")
+	credential, proof := signedForSocket(t, connection, privateKey, "network", "node", 1, time.Now().Add(time.Hour))
 	started := time.Now()
-	if err := json.NewEncoder(connection).Encode(protocolv1.ClientHello{Type: protocolv1.MessageClientHello, ProtocolVersion: protocolv1.Version, Credential: credential}); err != nil {
+	if err := json.NewEncoder(connection).Encode(device.ClientHello{Proof: proof, Type: device.MessageClientHello, ProtocolVersion: protocolv1.Version, Credential: credential}); err != nil {
 		t.Fatal(err)
 	}
 	if err := connection.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
@@ -214,20 +209,16 @@ func TestRelayAcquireSessionUsesAuthTimeout(t *testing.T) {
 	}
 }
 
-func TestSessionRenewalFailureClosesSession(t *testing.T) {
-	serverSide, clientSide := net.Pipe()
-	defer func() { _ = clientSide.Close() }()
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	sess := &session{conn: serverSide, ctx: ctx, cancel: cancel, done: make(chan struct{}), metrics: &Metrics{}}
-	control := &testControl{renewHook: func(context.Context, SessionLease) error { return errors.New("revoked") }}
-	sess.startLeaseRenewal(control, 10*time.Millisecond, 50*time.Millisecond)
-	deadline := time.Now().Add(time.Second)
-	for !sess.closed.Load() && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if !sess.closed.Load() {
-		t.Fatal("revoked session remained open")
+func TestAccessEventClosesSession(t *testing.T) {
+	srv, roots, key, control, cancel, done := startRelayForTest(t, time.Second)
+	defer stopRelayForTest(t, cancel, done)
+	conn, _ := authenticateRelayForTest(t, srv.Addr, roots, key, "network", "node", 0)
+	defer conn.Close()
+	control.blocked.Store(true)
+	srv.EnforceAccess()
+	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := conn.Read(make([]byte, 1)); err == nil || isNetTimeout(err) {
+		t.Fatalf("revoked socket remained open: %v", err)
 	}
 }
 
@@ -239,7 +230,7 @@ func TestControlUnavailableDuringPeerAuthorizationRejectsTransmission(t *testing
 	peerA, readerA := authenticateRelayForTest(t, server.Addr, roots, privateKey, "network", "node-a", 0)
 	defer func() { _ = peerA.Close() }()
 
-	control.authorizeHook = func(context.Context, protocolv1.Credential, int64, string, string) (PeerRoute, error) {
+	control.authorizeHook = func(context.Context, device.Credential, int64, string, string) (PeerRoute, error) {
 		return PeerRoute{}, fmt.Errorf("%w: test outage", ErrControlUnavailable)
 	}
 	if err := json.NewEncoder(peerA).Encode(protocolv1.ClientFrame{Type: protocolv1.MessageClientFrame, ProtocolVersion: protocolv1.Version, PeerNetworkID: "network", PeerID: "node-b", Payload: []byte("fail-closed")}); err != nil {
@@ -280,7 +271,7 @@ func TestPeerDenialDoesNotCloseSession(t *testing.T) {
 	control.mu.Unlock()
 	var denied atomic.Bool
 	denied.Store(true)
-	control.authorizeHook = func(context.Context, protocolv1.Credential, int64, string, string) (PeerRoute, error) {
+	control.authorizeHook = func(context.Context, device.Credential, int64, string, string) (PeerRoute, error) {
 		if denied.Load() {
 			return PeerRoute{}, errors.New("peer denied")
 		}
@@ -319,7 +310,7 @@ func startRelayForTest(t *testing.T, authTimeout time.Duration) (*Server, *x509.
 	}
 	certificate, roots := tlsCertificateForTest(t)
 	control := &testControl{}
-	server, err := NewServer(ServerConfig{
+	server, err := NewServer(ServerConfig{DeviceIssuer: "https://control.test", PublicEndpoint: "edge.test:443", AccessAllowed: func(device.Credential) bool { return true }, AccessExisting: func(device.Credential) bool { return !control.blocked.Load() },
 		Addr:        freeTCPAddr(t),
 		TLSConfig:   &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13},
 		RelayID:     "relay-test",
@@ -355,7 +346,8 @@ func stopRelayForTest(t *testing.T, cancel context.CancelFunc, done <-chan error
 func authenticateRelayForTest(t *testing.T, addr string, roots *x509.CertPool, privateKey ed25519.PrivateKey, networkID, nodeID string, heartbeatMS int) (net.Conn, *bufio.Reader) {
 	t.Helper()
 	connection := dialTLSForTest(t, addr, roots)
-	hello := protocolv1.ClientHello{Type: protocolv1.MessageClientHello, ProtocolVersion: protocolv1.Version, Credential: signCredentialForTest(t, privateKey, networkID, nodeID), HeartbeatIntervalMS: heartbeatMS}
+	token, proof := signedForSocket(t, connection, privateKey, networkID, nodeID, 1, time.Now().Add(time.Hour))
+	hello := device.ClientHello{Type: device.MessageClientHello, ProtocolVersion: device.Version, Credential: token, Proof: proof, HeartbeatIntervalMS: heartbeatMS}
 	if err := json.NewEncoder(connection).Encode(hello); err != nil {
 		t.Fatal(err)
 	}
@@ -370,15 +362,14 @@ func authenticateRelayForTest(t *testing.T, addr string, roots *x509.CertPool, p
 	return connection, reader
 }
 
-func signCredentialForTest(t *testing.T, privateKey ed25519.PrivateKey, networkID, nodeID string) protocolv1.Credential {
+func signedForSocket(t *testing.T, conn net.Conn, issuer ed25519.PrivateKey, network, node string, seq uint32, expires time.Time) (device.Credential, device.DeviceProof) {
 	t.Helper()
-	credential, err := testkit.Sign(privateKey, networkID, nodeID, time.Now().Add(time.Hour))
+	token, proof, err := testkit.Presentation(conn.(*tls.Conn), "edge.test:443", issuer, network, node, seq, expires)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return *credential
+	return token, proof
 }
-
 func dialTLSForTest(t *testing.T, addr string, roots *x509.CertPool) net.Conn {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -445,4 +436,69 @@ func tlsCertificateForTest(t *testing.T) (tls.Certificate, *x509.CertPool) {
 	roots := x509.NewCertPool()
 	roots.AddCert(parsed)
 	return certificate, roots
+}
+func TestFourPeersAcrossDeviceTokenExpiry(t *testing.T) {
+	server, roots, key, control, cancel, done := startRelayForTest(t, time.Second)
+	defer stopRelayForTest(t, cancel, done)
+	conn := dialTLSForTest(t, server.Addr, roots)
+	defer conn.Close()
+	originalExpiry := time.Now().Add(800 * time.Millisecond)
+	first, proof := signedForSocket(t, conn, key, "network", "source", 1, originalExpiry)
+	send := func(msg any) {
+		t.Helper()
+		if err := json.NewEncoder(conn).Encode(msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send(device.ClientHello{Type: device.MessageClientHello, ProtocolVersion: device.Version, Credential: first, Proof: proof})
+	decoder := device.NewDecoder(conn)
+	if err := conn.SetReadDeadline(time.Now().Add(4 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if msg, err := decoder.Read(); err != nil || msg.(*device.Ready).Ready != true {
+		t.Fatal("source not ready", err)
+	}
+	var readers []*bufio.Reader
+	peers := []string{"a", "b", "c", "d"}
+	for _, id := range peers {
+		peer, reader := authenticateRelayForTest(t, server.Addr, roots, key, "network", id, 0)
+		defer peer.Close()
+		if err := peer.SetReadDeadline(time.Now().Add(4 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		readers = append(readers, reader)
+	}
+	round := func(payload string) {
+		t.Helper()
+		for i, id := range peers {
+			send(device.ClientFrame{Type: device.MessageClientFrame, ProtocolVersion: device.Version, PeerID: id, PeerNetworkID: "network", Payload: []byte(payload)})
+			var frame device.ServerFrame
+			if err := json.NewDecoder(readers[i]).Decode(&frame); err != nil || string(frame.Payload) != payload {
+				t.Fatal(id, err)
+			}
+		}
+	}
+	round("before")
+	control.mu.Lock()
+	epoch := control.nextEpoch
+	control.mu.Unlock()
+	next, renew := signedForSocket(t, conn, key, "network", "source", 2, time.Now().Add(time.Minute))
+	for range 2 {
+		send(device.UpdateCredential{Type: device.MessageUpdateCredential, ProtocolVersion: device.Version, Credential: next, Proof: renew})
+		msg, err := decoder.Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ack, ok := msg.(*device.CredentialUpdated)
+		if !ok || ack.Sequence != 2 || !ack.ExpiresAt.Equal(next.ExpiresAt) {
+			t.Fatal("bad update response")
+		}
+	}
+	time.Sleep(time.Until(originalExpiry) + 10*time.Millisecond)
+	round("after")
+	control.mu.Lock()
+	defer control.mu.Unlock()
+	if control.nextEpoch != epoch {
+		t.Fatal("rotation acquired another epoch")
+	}
 }

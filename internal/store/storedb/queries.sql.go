@@ -11,11 +11,14 @@ import (
 )
 
 const acquire = `-- name: Acquire :one
-INSERT INTO node_session_leases(network_id,node_id,relay_id,boot_id,epoch,lease_expires_at)
-VALUES($1,$2,$3,$4,nextval('relay_epoch_seq'),$5)
+INSERT INTO node_session_leases(network_id,node_id,relay_id,boot_id,epoch,released)
+VALUES($1,$2,$3,$4,nextval('relay_epoch_seq'),false)
 ON CONFLICT(network_id,node_id) DO UPDATE SET relay_id=EXCLUDED.relay_id,
-boot_id=EXCLUDED.boot_id,epoch=EXCLUDED.epoch,lease_expires_at=EXCLUDED.lease_expires_at
-WHERE node_session_leases.lease_expires_at<=$6 RETURNING network_id, node_id, relay_id, boot_id, epoch, lease_expires_at
+boot_id=EXCLUDED.boot_id,epoch=EXCLUDED.epoch,released=false
+WHERE node_session_leases.released OR NOT EXISTS (
+    SELECT 1 FROM relay_instances i WHERE i.relay_id=node_session_leases.relay_id
+    AND i.boot_id=node_session_leases.boot_id AND i.lease_expires_at>$5
+) RETURNING network_id, node_id, relay_id, boot_id, epoch, released
 `
 
 type AcquireParams struct {
@@ -23,7 +26,6 @@ type AcquireParams struct {
 	NodeID    string
 	RelayID   string
 	BootID    string
-	Expires   time.Time
 	NowAt     time.Time
 }
 
@@ -33,7 +35,6 @@ func (q *Queries) Acquire(ctx context.Context, arg AcquireParams) (NodeSessionLe
 		arg.NodeID,
 		arg.RelayID,
 		arg.BootID,
-		arg.Expires,
 		arg.NowAt,
 	)
 	var i NodeSessionLease
@@ -43,25 +44,62 @@ func (q *Queries) Acquire(ctx context.Context, arg AcquireParams) (NodeSessionLe
 		&i.RelayID,
 		&i.BootID,
 		&i.Epoch,
-		&i.LeaseExpiresAt,
+		&i.Released,
 	)
 	return i, err
 }
 
 const activeSessionCount = `-- name: ActiveSessionCount :one
-SELECT count(*) FROM node_session_leases WHERE relay_id=$1 AND lease_expires_at>$2
+SELECT count(*) FROM node_session_leases WHERE relay_id=$1 AND boot_id=$2 AND NOT released
 `
 
 type ActiveSessionCountParams struct {
 	RelayID string
-	NowAt   time.Time
+	BootID  string
 }
 
 func (q *Queries) ActiveSessionCount(ctx context.Context, arg ActiveSessionCountParams) (int64, error) {
-	row := q.db.QueryRow(ctx, activeSessionCount, arg.RelayID, arg.NowAt)
+	row := q.db.QueryRow(ctx, activeSessionCount, arg.RelayID, arg.BootID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const bootSessions = `-- name: BootSessions :many
+SELECT network_id, node_id, relay_id, boot_id, epoch, released FROM node_session_leases WHERE relay_id=$1
+AND boot_id=$2 AND NOT released ORDER BY network_id,node_id
+`
+
+type BootSessionsParams struct {
+	RelayID string
+	BootID  string
+}
+
+func (q *Queries) BootSessions(ctx context.Context, arg BootSessionsParams) ([]NodeSessionLease, error) {
+	rows, err := q.db.Query(ctx, bootSessions, arg.RelayID, arg.BootID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NodeSessionLease{}
+	for rows.Next() {
+		var i NodeSessionLease
+		if err := rows.Scan(
+			&i.NetworkID,
+			&i.NodeID,
+			&i.RelayID,
+			&i.BootID,
+			&i.Epoch,
+			&i.Released,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const heartbeat = `-- name: Heartbeat :one
@@ -181,6 +219,22 @@ func (q *Queries) Peers(ctx context.Context, arg PeersParams) ([]RelayInstance, 
 	return items, nil
 }
 
+const readInstance = `-- name: ReadInstance :one
+SELECT relay_id, boot_id, mesh_addr, lease_expires_at FROM relay_instances WHERE relay_id=$1
+`
+
+func (q *Queries) ReadInstance(ctx context.Context, relayID string) (RelayInstance, error) {
+	row := q.db.QueryRow(ctx, readInstance, relayID)
+	var i RelayInstance
+	err := row.Scan(
+		&i.RelayID,
+		&i.BootID,
+		&i.MeshAddr,
+		&i.LeaseExpiresAt,
+	)
+	return i, err
+}
+
 const recordBoot = `-- name: RecordBoot :exec
 INSERT INTO relay_instance_boots(relay_id,boot_id) VALUES($1,$2) ON CONFLICT DO NOTHING
 `
@@ -258,7 +312,7 @@ func (q *Queries) RegistryReadiness(ctx context.Context) (RegistryReadinessRow, 
 }
 
 const release = `-- name: Release :exec
-UPDATE node_session_leases SET lease_expires_at=TIMESTAMPTZ '1970-01-01 00:00:00+00'
+UPDATE node_session_leases SET released=true
 WHERE network_id=$1 AND node_id=$2
 AND relay_id=$3 AND boot_id=$4 AND epoch=$5
 `
@@ -282,51 +336,10 @@ func (q *Queries) Release(ctx context.Context, arg ReleaseParams) error {
 	return err
 }
 
-const renew = `-- name: Renew :one
-UPDATE node_session_leases AS s SET lease_expires_at=$1
-WHERE s.network_id=$2 AND s.node_id=$3
-AND s.relay_id=$4 AND s.boot_id=$5 AND s.epoch=$6
-AND s.lease_expires_at>$7
-AND EXISTS (SELECT 1 FROM relay_instances i WHERE i.relay_id=$4
-AND i.boot_id=$5 AND i.lease_expires_at>$7) RETURNING network_id, node_id, relay_id, boot_id, epoch, lease_expires_at
-`
-
-type RenewParams struct {
-	Expires   time.Time
-	NetworkID string
-	NodeID    string
-	RelayID   string
-	BootID    string
-	Epoch     int64
-	NowAt     time.Time
-}
-
-func (q *Queries) Renew(ctx context.Context, arg RenewParams) (NodeSessionLease, error) {
-	row := q.db.QueryRow(ctx, renew,
-		arg.Expires,
-		arg.NetworkID,
-		arg.NodeID,
-		arg.RelayID,
-		arg.BootID,
-		arg.Epoch,
-		arg.NowAt,
-	)
-	var i NodeSessionLease
-	err := row.Scan(
-		&i.NetworkID,
-		&i.NodeID,
-		&i.RelayID,
-		&i.BootID,
-		&i.Epoch,
-		&i.LeaseExpiresAt,
-	)
-	return i, err
-}
-
 const resolve = `-- name: Resolve :one
-SELECT s.network_id, s.node_id, s.relay_id, s.boot_id, s.epoch, s.lease_expires_at FROM node_session_leases s JOIN relay_instances i ON i.relay_id=s.relay_id
+SELECT s.network_id, s.node_id, s.relay_id, s.boot_id, s.epoch, s.released FROM node_session_leases s JOIN relay_instances i ON i.relay_id=s.relay_id
 AND i.boot_id=s.boot_id WHERE s.network_id=$1 AND s.node_id=$2
-AND s.lease_expires_at>$3 AND i.lease_expires_at>$3
+AND NOT s.released AND i.lease_expires_at>$3
 `
 
 type ResolveParams struct {
@@ -344,7 +357,7 @@ func (q *Queries) Resolve(ctx context.Context, arg ResolveParams) (NodeSessionLe
 		&i.RelayID,
 		&i.BootID,
 		&i.Epoch,
-		&i.LeaseExpiresAt,
+		&i.Released,
 	)
 	return i, err
 }

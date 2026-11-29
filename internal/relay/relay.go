@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	device "github.com/endless-net/relay/api/wire"
+
 	"github.com/endless-net/relay/internal/budget"
 	"go.opentelemetry.io/otel"
 	otelcodes "go.opentelemetry.io/otel/codes"
@@ -35,6 +37,7 @@ var errStaleQueuedFrame = errors.New("stale_queued_frame")
 
 type Server struct {
 	workers             sync.WaitGroup
+	registrationMu      sync.RWMutex
 	listener            net.Listener
 	listening           atomic.Bool
 	fenced              atomic.Bool
@@ -43,6 +46,10 @@ type Server struct {
 	TLSConfig           *tls.Config
 	Metrics             *Metrics
 	RelayID             string
+	DeviceIssuer        string
+	PublicEndpoint      string
+	AccessAllowed       func(device.Credential) bool
+	AccessExisting      func(device.Credential) bool
 	Control             ControlPlane
 	Mesh                MeshForwarder
 	// OutboundQueueFrames bounds per-peer frames waiting for socket writes.
@@ -67,21 +74,23 @@ type Server struct {
 }
 
 type ServerConfig struct {
-	Addr                         string
-	TrustBundleProvider          func() (protocolv1.SigningTrustBundle, error)
-	TLSConfig                    *tls.Config
-	Metrics                      *Metrics
-	RelayID                      string
-	Control                      ControlPlane
-	Mesh                         MeshForwarder
-	OutboundQueueFrames          int
-	BandwidthLimitBytesPerSecond int
-	AuthTimeout                  time.Duration
-	Admission                    *AdmissionController
+	DeviceIssuer, PublicEndpoint  string
+	AccessAllowed, AccessExisting func(device.Credential) bool
+	Addr                          string
+	TrustBundleProvider           func() (protocolv1.SigningTrustBundle, error)
+	TLSConfig                     *tls.Config
+	Metrics                       *Metrics
+	RelayID                       string
+	Control                       ControlPlane
+	Mesh                          MeshForwarder
+	OutboundQueueFrames           int
+	BandwidthLimitBytesPerSecond  int
+	AuthTimeout                   time.Duration
+	Admission                     *AdmissionController
 }
 
 func NewServer(config ServerConfig) (*Server, error) {
-	server := &Server{
+	server := &Server{DeviceIssuer: config.DeviceIssuer, PublicEndpoint: config.PublicEndpoint, AccessAllowed: config.AccessAllowed, AccessExisting: config.AccessExisting,
 		Addr:                         config.Addr,
 		TrustBundleProvider:          config.TrustBundleProvider,
 		TLSConfig:                    config.TLSConfig,
@@ -114,16 +123,20 @@ func (s *Server) Fence() {
 func (s *Server) Ready() bool { return s.listening.Load() && !s.fenced.Load() }
 
 type session struct {
-	controlDeadline           func(protocolv1.Credential) time.Time
+	tokenChanged              chan struct{}
+	controlDeadline           func(device.Credential) time.Time
 	frameRate                 *budget.Rate
 	queueBytes                atomic.Int64
 	queueMu                   sync.Mutex
 	pool                      *budget.Bytes
-	validUntil                atomic.Pointer[time.Time]
+	accessAllowed             func(device.Credential) bool
+	tokenMu                   sync.RWMutex
+	sequence                  uint32
+	lastProof                 device.DeviceProof
 	trust                     func() (protocolv1.SigningTrustBundle, error)
 	networkID                 string
 	nodeID                    string
-	credential                protocolv1.Credential
+	credential                device.Credential
 	lease                     SessionLease
 	conn                      net.Conn
 	writer                    *bufio.Writer
@@ -203,6 +216,9 @@ func (s *Server) validateConfiguration() error {
 	if s.RelayID == "" || s.RelayID != strings.TrimSpace(s.RelayID) {
 		return errors.New("relay id is required")
 	}
+	if s.AccessAllowed == nil || s.AccessExisting == nil || s.DeviceIssuer == "" || s.PublicEndpoint == "" {
+		return errors.New("device authorization configuration required")
+	}
 	if s.Control == nil || s.Mesh == nil || s.TrustBundleProvider == nil {
 		return errors.New("relay control, mesh, and trust bundle provider are required")
 	}
@@ -212,7 +228,7 @@ func (s *Server) validateConfiguration() error {
 	return nil
 }
 
-func (s *Server) authorizePeer(ctx context.Context, credential protocolv1.Credential, sourceEpoch int64, peerNetworkID, peerID string) (PeerRoute, error) {
+func (s *Server) authorizePeer(ctx context.Context, credential device.Credential, sourceEpoch int64, peerNetworkID, peerID string) (PeerRoute, error) {
 	authorizationCtx := ctx
 	var cancel context.CancelFunc
 	if timeout := s.authTimeout(); timeout > 0 {
@@ -252,34 +268,27 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		}
 		return
 	}
-	var auth protocolv1.ClientHello
-	if err := decodeRelayLine(authLine, &auth); err != nil {
+	message, err := device.DecodeMessage(authLine)
+	auth, ok := message.(*device.ClientHello)
+	tlsConn, secure := conn.(*tls.Conn)
+	if err != nil || !ok || !secure {
 		s.metrics().recordAuthFailure()
 		writeError(writer, "invalid_auth")
 		return
 	}
-	if err := auth.Validate(); err != nil {
-		s.metrics().recordAuthFailure()
-		writeError(writer, "unsupported_protocol")
-		return
-	}
-	trustBundle, err := s.relaySigningTrustBundle()
-	if err != nil {
+	channel := tlsConn.ConnectionState()
+	exporter, err := channel.ExportKeyingMaterial(device.DeviceProofExporterLabel, nil, 32)
+	if err != nil || !s.validPresentation(auth.Credential, auth.Proof, exporter, 1) {
 		s.metrics().recordAuthFailure()
 		writeError(writer, "invalid_credential")
 		return
 	}
-	trustedKey, err := trustBundle.Resolve(auth.Credential.KeyID, time.Now().UTC())
-	if err != nil || protocolv1.Verify(auth.Credential, trustedKey.PublicKey, time.Now().UTC()) != nil {
-		s.metrics().recordAuthFailure()
-		writeError(writer, "invalid_credential")
-		return
-	}
-	grantStarted := time.Now()
+	s.registrationMu.RLock()
 	controlCtx, cancelControl := context.WithTimeout(ctx, min(s.authTimeout(), 2*time.Second))
 	lease, err := s.Control.AcquireSession(controlCtx, auth.Credential)
 	cancelControl()
 	if err != nil {
+		s.registrationMu.RUnlock()
 		s.metrics().recordAuthFailure()
 		writeError(writer, "session_rejected")
 		return
@@ -287,15 +296,17 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	authRelease()
 	sess := s.newSession(ctx, conn, writer, auth.Credential, heartbeatIntervalFromAuth(auth.HeartbeatIntervalMS))
 	sess.lease = lease
-	firstDeadline := grantStarted.Add(10 * time.Second)
-	sess.validUntil.Store(&firstDeadline)
+	sess.sequence = 1
+	sess.lastProof = auth.Proof
 	_ = conn.SetWriteDeadline(time.Time{})
 	s.addSession(sess)
-	if s.fenced.Load() {
+	s.registrationMu.RUnlock()
+	if s.fenced.Load() || !s.AccessAllowed(auth.Credential) {
 		sess.close()
 	}
 	s.metrics().recordSessionStart()
 	sess.startWriter()
+	sess.startExpiry()
 	defer func() {
 		s.removeSession(sess)
 		if sess.lease.Epoch > 0 {
@@ -311,7 +322,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		return
 	}
 	sess.startHeartbeat()
-	sess.startLeaseRenewal(s.Control, 5*time.Second, s.authTimeout())
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -340,6 +351,14 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		}
 		if err := json.Unmarshal(line, &kind); err != nil {
 			return
+		}
+		if kind.Type == device.MessageUpdateCredential {
+			message, err := device.DecodeMessage(line)
+			update, ok := message.(*device.UpdateCredential)
+			if err != nil || !ok || !s.updateDeviceSession(sess, update, exporter) {
+				return
+			}
+			continue
 		}
 		if kind.Type == protocolv1.MessageHeartbeat {
 			var heartbeat protocolv1.Heartbeat
@@ -376,7 +395,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 			_ = sess.writeError("bandwidth_limit")
 			return
 		}
-		route, err := s.authorizePeer(sess.ctx, sess.credential, sess.lease.Epoch, frame.PeerNetworkID, peerID)
+		route, err := s.authorizePeer(sess.ctx, sess.currentCredential(), sess.lease.Epoch, frame.PeerNetworkID, peerID)
 		if err != nil {
 			s.metrics().recordDrop("acl")
 			writeErr := sess.writeError("pair_denied")
@@ -449,7 +468,7 @@ func (s *Server) relaySigningTrustBundle() (protocolv1.SigningTrustBundle, error
 	return bundle, nil
 }
 
-func (s *Server) newSession(ctx context.Context, conn net.Conn, writer *bufio.Writer, credential protocolv1.Credential, heartbeatInterval time.Duration) *session {
+func (s *Server) newSession(ctx context.Context, conn net.Conn, writer *bufio.Writer, credential device.Credential, heartbeatInterval time.Duration) *session {
 	sessionCtx, cancel := context.WithCancel(ctx)
 	s.admissionMu.Lock()
 	if s.QueueBudget == nil {
@@ -458,7 +477,7 @@ func (s *Server) newSession(ctx context.Context, conn net.Conn, writer *bufio.Wr
 	pool := s.QueueBudget
 	s.admissionMu.Unlock()
 	return &session{
-		frameRate: budget.NewRate(1000, 100), pool: pool, trust: s.relaySigningTrustBundle, controlDeadline: s.Control.AuthorizationDeadline,
+		tokenChanged: make(chan struct{}, 1), frameRate: budget.NewRate(1000, 100), pool: pool, trust: s.relaySigningTrustBundle, controlDeadline: s.Control.AuthorizationDeadline, accessAllowed: s.AccessExisting,
 		networkID:                 credential.NetworkID,
 		nodeID:                    credential.NodeID,
 		credential:                credential,
@@ -540,6 +559,18 @@ func (s *Server) peerSession(networkID, peerID string) *session {
 		return nil
 	}
 	return networkSessions[peerID]
+}
+
+func (s *Server) EnforceAccess() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, network := range s.sessions {
+		for _, sess := range network {
+			if !s.AccessExisting(sess.currentCredential()) {
+				sess.revoke()
+			}
+		}
+	}
 }
 
 func (s *Server) closeSessions() {
@@ -680,43 +711,6 @@ func (s *session) writeHeartbeat() error {
 	return nil
 }
 
-func (s *session) startLeaseRenewal(control ControlPlane, interval, timeout time.Duration) {
-	go func() {
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-s.ctx.Done():
-				return
-			case <-s.done:
-				return
-			case <-ticker.C:
-				renewCtx := s.ctx
-				var cancel context.CancelFunc
-				if timeout > 0 {
-					renewCtx, cancel = context.WithTimeout(s.ctx, timeout)
-				}
-				started := time.Now()
-				err := control.RenewSession(renewCtx, s.lease)
-				if cancel != nil {
-					cancel()
-				}
-				if err == nil {
-					nextDeadline := started.Add(10 * time.Second)
-					s.validUntil.Store(&nextDeadline)
-				}
-				if err != nil {
-					if errors.Is(err, ErrControlUnavailable) && s.usable() {
-						continue
-					}
-					s.revoke()
-					return
-				}
-			}
-		}
-	}()
-}
-
 func (s *session) enqueueFrame(frame protocolv1.ServerFrame) error {
 	s.queueMu.Lock()
 	defer s.queueMu.Unlock()
@@ -827,15 +821,16 @@ func (s *session) writeFrame(frame protocolv1.ServerFrame) (result error) {
 			deadline = until
 		}
 	}
-	if !s.credential.ExpiresAt.IsZero() && s.credential.ExpiresAt.Add(-time.Second).Before(deadline) {
-		deadline = s.credential.ExpiresAt.Add(-time.Second)
+	credential := s.currentCredential()
+	if !credential.ExpiresAt.IsZero() && credential.ExpiresAt.Before(deadline) {
+		deadline = credential.ExpiresAt
 	}
 	if s.trust != nil {
 		bundle, err := s.trust()
 		if err != nil {
 			return errors.New("trust_unavailable")
 		}
-		key, err := bundle.Resolve(s.credential.KeyID, time.Now().Add(time.Second))
+		key, err := bundle.Resolve(credential.KeyID, time.Now().Add(time.Second))
 		if err != nil {
 			return errors.New("trust_expired")
 		}
@@ -926,16 +921,17 @@ func (s *session) usable() bool {
 	if s.closed.Load() {
 		return false
 	}
-	if until := s.validUntil.Load(); until != nil && !time.Now().Before(*until) {
+	credential := s.currentCredential()
+	if s.accessAllowed == nil || !s.accessAllowed(credential) {
 		return false
 	}
 	if s.controlDeadline != nil {
-		until := s.controlDeadline(s.credential)
+		until := s.controlDeadline(credential)
 		if until.IsZero() || !time.Now().Before(until) {
 			return false
 		}
 	}
-	if !s.credential.ExpiresAt.IsZero() && !time.Now().Add(time.Second).Before(s.credential.ExpiresAt) {
+	if !credential.ExpiresAt.IsZero() && !time.Now().Before(credential.ExpiresAt) {
 		return false
 	}
 	if s.trust != nil {
@@ -943,7 +939,7 @@ func (s *session) usable() bool {
 		if e != nil {
 			return false
 		}
-		_, e = b.Resolve(s.credential.KeyID, time.Now().Add(time.Second))
+		_, e = b.Resolve(credential.KeyID, time.Now().Add(time.Second))
 		if e != nil {
 			return false
 		}
@@ -972,12 +968,16 @@ func (s *Server) allowMessage() bool {
 }
 
 func (s *session) authorizationDeadline() time.Time {
+	return s.credentialDeadline(s.currentCredential())
+}
+
+func (s *session) credentialDeadline(credential device.Credential) time.Time {
 	var until time.Time
-	if grant := s.validUntil.Load(); grant != nil {
-		until = *grant
+	if s.accessAllowed == nil || !s.accessAllowed(credential) {
+		return time.Time{}
 	}
 	if s.controlDeadline != nil {
-		current := s.controlDeadline(s.credential)
+		current := s.controlDeadline(credential)
 		if current.IsZero() {
 			return time.Time{}
 		}
@@ -985,8 +985,8 @@ func (s *session) authorizationDeadline() time.Time {
 			until = current
 		}
 	}
-	if !s.credential.ExpiresAt.IsZero() {
-		limit := s.credential.ExpiresAt.Add(-time.Second)
+	if !credential.ExpiresAt.IsZero() {
+		limit := credential.ExpiresAt
 		if until.IsZero() || limit.Before(until) {
 			until = limit
 		}

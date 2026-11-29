@@ -192,7 +192,7 @@ func (p *Postgres) HeartbeatInstance(ctx context.Context, id, boot string, ttl t
 	peers, e := p.activePeers(ctx, id, now)
 	return peers, expires, e
 }
-func (p *Postgres) AcquireSession(ctx context.Context, s Session, ttl time.Duration) (Session, error) {
+func (p *Postgres) AcquireSession(ctx context.Context, s Session) (Session, error) {
 	if e := validateSession(s); e != nil {
 		return Session{}, e
 	}
@@ -216,14 +216,14 @@ func (p *Postgres) AcquireSession(ctx context.Context, s Session, ttl time.Durat
 	if i.BootID != s.BootID || !now.Before(i.LeaseExpiresAt) {
 		return Session{}, ErrFenced
 	}
-	count, e := q.ActiveSessionCount(ctx, db.ActiveSessionCountParams{RelayID: s.RelayID, NowAt: now})
+	count, e := q.ActiveSessionCount(ctx, db.ActiveSessionCountParams{RelayID: s.RelayID, BootID: s.BootID})
 	if e != nil {
 		return Session{}, e
 	}
 	if count >= 1000 {
 		return Session{}, errors.New("session_capacity")
 	}
-	row, e := q.Acquire(ctx, db.AcquireParams{NetworkID: s.NetworkID, NodeID: s.NodeID, RelayID: s.RelayID, BootID: s.BootID, Expires: now.Add(ttl), NowAt: now})
+	row, e := q.Acquire(ctx, db.AcquireParams{NetworkID: s.NetworkID, NodeID: s.NodeID, RelayID: s.RelayID, BootID: s.BootID, NowAt: now})
 	if e != nil {
 		return Session{}, storeError(e, ErrSessionFenced)
 	}
@@ -232,12 +232,34 @@ func (p *Postgres) AcquireSession(ctx context.Context, s Session, ttl time.Durat
 	}
 	return sessionRow(row), nil
 }
-func (p *Postgres) RenewSession(ctx context.Context, s Session, ttl time.Duration) (Session, error) {
-	ctx, c := context.WithTimeout(ctx, 2*time.Second)
-	defer c()
-	now := time.Now()
-	row, e := p.q.Renew(ctx, db.RenewParams{NetworkID: s.NetworkID, NodeID: s.NodeID, RelayID: s.RelayID, BootID: s.BootID, Epoch: s.Epoch, NowAt: now, Expires: now.Add(ttl)})
-	return sessionRow(row), storeError(e, ErrSessionFenced)
+func (p *Postgres) BootSessions(ctx context.Context, id, boot string) ([]Session, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer rollback(tx)()
+	q := p.q.WithTx(tx)
+	instance, err := q.ReadInstance(ctx, id)
+	if err != nil {
+		return nil, storeError(err, ErrFenced)
+	}
+	if instance.BootID != boot || !time.Now().Before(instance.LeaseExpiresAt) {
+		return nil, ErrFenced
+	}
+	rows, err := q.BootSessions(ctx, db.BootSessionsParams{RelayID: id, BootID: boot})
+	if err != nil {
+		return nil, err
+	}
+	result := make([]Session, len(rows))
+	for i, row := range rows {
+		result[i] = sessionRow(row)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 func (p *Postgres) ReleaseSession(ctx context.Context, s Session) error {
 	ctx, c := context.WithTimeout(ctx, 2*time.Second)
@@ -259,7 +281,7 @@ func (p *Postgres) activePeers(ctx context.Context, id string, now time.Time) ([
 	return out, e
 }
 func sessionRow(r db.NodeSessionLease) Session {
-	return Session{r.NetworkID, r.NodeID, r.RelayID, r.BootID, r.Epoch, r.LeaseExpiresAt}
+	return Session{r.NetworkID, r.NodeID, r.RelayID, r.BootID, r.Epoch, r.Released}
 }
 func storeError(e, fenced error) error {
 	if errors.Is(e, pgx.ErrNoRows) {
@@ -349,4 +371,17 @@ func secureConfig(c *pgx.ConnConfig, transport *tls.Config) error {
 	c.TLSConfig = transport.Clone()
 	c.Fallbacks = nil
 	return nil
+}
+
+func (p *Postgres) InstanceDeadline(ctx context.Context, id, boot string) (time.Time, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	instance, err := p.q.ReadInstance(ctx, id)
+	if err != nil {
+		return time.Time{}, storeError(err, ErrFenced)
+	}
+	if instance.BootID != boot || !time.Now().Before(instance.LeaseExpiresAt) {
+		return time.Time{}, ErrFenced
+	}
+	return instance.LeaseExpiresAt, nil
 }

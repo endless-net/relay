@@ -88,7 +88,7 @@ func TestDirectPostgresDoesNotReplayAcquireAfterLostCommitReply(t *testing.T) {
 	target, fault := postgresWithLostReply(t, observer, "commit")
 	requested := Session{NetworkID: "commit-reply-net", NodeID: "commit-reply-node", RelayID: instance.RelayID, BootID: instance.BootID}
 	fault.enabled.Store(true)
-	lease, err := target.AcquireSession(ctx, requested, ttl)
+	lease, err := target.AcquireSession(ctx, requested)
 	if registryProbeError(err) != errRegistryTransport || lease != (Session{}) || fault.attempts.Load() != 1 || !fault.discarded.Load() {
 		t.Fatalf("acquire returned lease %v, error %v, commit attempts %d, dropped reply %t", lease, err, fault.attempts.Load(), fault.discarded.Load())
 	}
@@ -99,7 +99,7 @@ func TestDirectPostgresDoesNotReplayAcquireAfterLostCommitReply(t *testing.T) {
 	if err != nil || stored.BootID != requested.BootID || stored.Epoch != before+1 {
 		t.Fatalf("committed lease %v, want epoch %d, error %v", stored, before+1, err)
 	}
-	if _, err := target.AcquireSession(ctx, requested, ttl); !errors.Is(err, ErrSessionFenced) {
+	if _, err := target.AcquireSession(ctx, requested); !errors.Is(err, ErrSessionFenced) {
 		t.Fatalf("existing lease did not fence a new acquire: %v", err)
 	}
 	if err := target.ReleaseSession(ctx, stored); err != nil {
@@ -110,12 +110,12 @@ func TestDirectPostgresDoesNotReplayAcquireAfterLostCommitReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	requested.RelayID, requested.BootID = replacement.RelayID, replacement.BootID
-	current, err := target.AcquireSession(ctx, requested, ttl)
+	current, err := target.AcquireSession(ctx, requested)
 	if err != nil || current.BootID != replacement.BootID || current.Epoch <= stored.Epoch {
 		t.Fatalf("replacement lease %v did not supersede %v: %v", current, stored, err)
 	}
-	if _, err := target.RenewSession(ctx, stored, ttl); !errors.Is(err, ErrSessionFenced) {
-		t.Fatalf("obsolete boot and epoch renewed a reassigned lease: %v", err)
+	if err := target.ReleaseSession(ctx, stored); err != nil {
+		t.Fatalf("late release failed: %v", err)
 	}
 }
 

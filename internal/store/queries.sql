@@ -20,7 +20,7 @@ INSERT INTO relay_instance_boots(relay_id,boot_id) VALUES(sqlc.arg(relay_id),sql
 SELECT count(*) FROM relay_instances;
 
 -- name: ActiveSessionCount :one
-SELECT count(*) FROM node_session_leases WHERE relay_id=sqlc.arg(relay_id) AND lease_expires_at>sqlc.arg(now_at);
+SELECT count(*) FROM node_session_leases WHERE relay_id=sqlc.arg(relay_id) AND boot_id=sqlc.arg(boot_id) AND NOT released;
 
 -- name: RegistryReadiness :one
 SELECT clock_timestamp()::timestamptz AS observed_at,
@@ -48,26 +48,28 @@ AND lease_expires_at>sqlc.arg(now_at) ORDER BY relay_id LIMIT 64;
 SELECT * FROM relay_instances WHERE relay_id=sqlc.arg(relay_id) FOR UPDATE;
 
 -- name: Acquire :one
-INSERT INTO node_session_leases(network_id,node_id,relay_id,boot_id,epoch,lease_expires_at)
-VALUES(sqlc.arg(network_id),sqlc.arg(node_id),sqlc.arg(relay_id),sqlc.arg(boot_id),nextval('relay_epoch_seq'),sqlc.arg(expires))
+INSERT INTO node_session_leases(network_id,node_id,relay_id,boot_id,epoch,released)
+VALUES(sqlc.arg(network_id),sqlc.arg(node_id),sqlc.arg(relay_id),sqlc.arg(boot_id),nextval('relay_epoch_seq'),false)
 ON CONFLICT(network_id,node_id) DO UPDATE SET relay_id=EXCLUDED.relay_id,
-boot_id=EXCLUDED.boot_id,epoch=EXCLUDED.epoch,lease_expires_at=EXCLUDED.lease_expires_at
-WHERE node_session_leases.lease_expires_at<=sqlc.arg(now_at) RETURNING *;
-
--- name: Renew :one
-UPDATE node_session_leases AS s SET lease_expires_at=sqlc.arg(expires)
-WHERE s.network_id=sqlc.arg(network_id) AND s.node_id=sqlc.arg(node_id)
-AND s.relay_id=sqlc.arg(relay_id) AND s.boot_id=sqlc.arg(boot_id) AND s.epoch=sqlc.arg(epoch)
-AND s.lease_expires_at>sqlc.arg(now_at)
-AND EXISTS (SELECT 1 FROM relay_instances i WHERE i.relay_id=sqlc.arg(relay_id)
-AND i.boot_id=sqlc.arg(boot_id) AND i.lease_expires_at>sqlc.arg(now_at)) RETURNING *;
+boot_id=EXCLUDED.boot_id,epoch=EXCLUDED.epoch,released=false
+WHERE node_session_leases.released OR NOT EXISTS (
+    SELECT 1 FROM relay_instances i WHERE i.relay_id=node_session_leases.relay_id
+    AND i.boot_id=node_session_leases.boot_id AND i.lease_expires_at>sqlc.arg(now_at)
+) RETURNING *;
 
 -- name: Release :exec
-UPDATE node_session_leases SET lease_expires_at=TIMESTAMPTZ '1970-01-01 00:00:00+00'
+UPDATE node_session_leases SET released=true
 WHERE network_id=sqlc.arg(network_id) AND node_id=sqlc.arg(node_id)
 AND relay_id=sqlc.arg(relay_id) AND boot_id=sqlc.arg(boot_id) AND epoch=sqlc.arg(epoch);
 
 -- name: Resolve :one
 SELECT s.* FROM node_session_leases s JOIN relay_instances i ON i.relay_id=s.relay_id
 AND i.boot_id=s.boot_id WHERE s.network_id=sqlc.arg(network_id) AND s.node_id=sqlc.arg(node_id)
-AND s.lease_expires_at>sqlc.arg(now_at) AND i.lease_expires_at>sqlc.arg(now_at);
+AND NOT s.released AND i.lease_expires_at>sqlc.arg(now_at);
+
+-- name: BootSessions :many
+SELECT * FROM node_session_leases WHERE relay_id=sqlc.arg(relay_id)
+AND boot_id=sqlc.arg(boot_id) AND NOT released ORDER BY network_id,node_id;
+
+-- name: ReadInstance :one
+SELECT * FROM relay_instances WHERE relay_id=sqlc.arg(relay_id);

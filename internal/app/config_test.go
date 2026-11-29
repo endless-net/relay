@@ -9,7 +9,7 @@ import (
 )
 
 func validConfig() Config {
-	return Config{Role: "relay", Listen: "127.0.0.1:9443", MeshListen: "127.0.0.1:9444", HTTP: "127.0.0.1:9190", ID: "r", MeshAddress: "127.0.0.1:9444", Coordinator: "127.0.0.1:9445", Certificate: "server.pem", Key: "server.key", WorkloadAPI: "unix:///tmp/workload.sock"}
+	return Config{Role: "relay", DeviceIssuer: "https://control.example", PublicEndpoint: "relay.example:9443", Listen: "127.0.0.1:9443", MeshListen: "127.0.0.1:9444", HTTP: "127.0.0.1:9190", ID: "r", MeshAddress: "127.0.0.1:9444", Coordinator: "127.0.0.1:9445", Certificate: "server.pem", Key: "server.key", WorkloadAPI: "unix:///tmp/workload.sock"}
 }
 
 func TestConfigRejectsUnsafeBoundaries(t *testing.T) {

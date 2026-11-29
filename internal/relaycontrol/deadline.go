@@ -3,12 +3,12 @@ package relaycontrol
 import (
 	"time"
 
-	wire "github.com/endless-net/relay/internal/wire"
+	device "github.com/endless-net/relay/api/wire"
 )
 
 // AuthorizationDeadline captures current trust freshness, key/credential
 // validity and the instance lease without starting a new freshness window.
-func (c *Client) AuthorizationDeadline(credential wire.Credential) time.Time {
+func (c *Client) AuthorizationDeadline(credential device.Credential) time.Time {
 	c.mu.RLock()
 	trustAt, until, bundle := c.trustAt, c.leaseExpires, c.trustBundle
 	c.mu.RUnlock()
@@ -18,7 +18,7 @@ func (c *Client) AuthorizationDeadline(credential wire.Credential) time.Time {
 	if limit := trustAt.Add(10 * time.Second); limit.Before(until) {
 		until = limit
 	}
-	if limit := credential.ExpiresAt.Add(-time.Second); limit.Before(until) {
+	if limit := credential.ExpiresAt; limit.Before(until) {
 		until = limit
 	}
 	key, err := bundle.Resolve(credential.KeyID, time.Now().Add(time.Second))

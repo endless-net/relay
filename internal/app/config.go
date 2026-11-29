@@ -16,6 +16,8 @@ import (
 )
 
 type Config struct {
+	DeviceIssuer            string `env:"ENDLESSNET_RELAY_DEVICE_ISSUER"`
+	PublicEndpoint          string `env:"ENDLESSNET_RELAY_PUBLIC_ENDPOINT"`
 	DatabaseIdentity        string `env:"ENDLESSNET_RELAY_DATABASE_IDENTITY"`
 	DatabaseVerifyDNS       bool   `env:"ENDLESSNET_RELAY_DATABASE_VERIFY_DNS"`
 	Role                    string
@@ -89,6 +91,11 @@ func (c Config) Validate() error {
 	}
 	addresses := []string{c.HTTP}
 	if c.Role == "relay" {
+		issuer, err := url.Parse(c.DeviceIssuer)
+		host, _, endpointErr := net.SplitHostPort(c.PublicEndpoint)
+		if err != nil || issuer.Scheme != "https" || issuer.Hostname() == "" || c.DeviceIssuer != "https://"+issuer.Host || endpointErr != nil || host == "" || strings.TrimSpace(host) != host || !numericPort(c.PublicEndpoint) {
+			return errors.New("config_device_auth")
+		}
 		if c.ID == "" || c.ID != strings.TrimSpace(c.ID) || strings.ContainsAny(c.ID, " /?#%\x00\r\n\t") || c.MeshAddress == "" || c.Coordinator == "" || c.Certificate == "" || c.Key == "" {
 			return errors.New("config_dataplane")
 		}

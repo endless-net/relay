@@ -24,19 +24,20 @@ type Instance struct {
 }
 
 type Session struct {
-	NetworkID    string
-	NodeID       string
-	RelayID      string
-	BootID       string
-	Epoch        int64
-	LeaseExpires time.Time
+	NetworkID string
+	NodeID    string
+	RelayID   string
+	BootID    string
+	Epoch     int64
+	released  bool
 }
 
 type Store interface {
+	InstanceDeadline(context.Context, string, string) (time.Time, error)
 	RegisterInstance(context.Context, Instance, time.Duration) ([]Instance, time.Time, error)
 	HeartbeatInstance(context.Context, string, string, time.Duration) ([]Instance, time.Time, error)
-	AcquireSession(context.Context, Session, time.Duration) (Session, error)
-	RenewSession(context.Context, Session, time.Duration) (Session, error)
+	AcquireSession(context.Context, Session) (Session, error)
+	BootSessions(context.Context, string, string) ([]Session, error)
 	ReleaseSession(context.Context, Session) error
 	ResolveSession(context.Context, string, string, time.Time) (Session, error)
 }
@@ -95,7 +96,7 @@ func (m *Memory) HeartbeatInstance(_ context.Context, relayID, bootID string, tt
 	return m.peersLocked(instance.RelayID, now), instance.LeaseExpires, nil
 }
 
-func (m *Memory) AcquireSession(_ context.Context, session Session, ttl time.Duration) (Session, error) {
+func (m *Memory) AcquireSession(_ context.Context, session Session) (Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := validateSession(session); err != nil {
@@ -106,35 +107,44 @@ func (m *Memory) AcquireSession(_ context.Context, session Session, ttl time.Dur
 		return Session{}, ErrFenced
 	}
 	key := sessionKey(session.NetworkID, session.NodeID)
-	if current, exists := m.sessions[key]; exists && time.Now().Before(current.LeaseExpires) {
+	if current, exists := m.sessions[key]; exists && m.active(current, time.Now()) {
 		return Session{}, ErrSessionFenced
 	}
 	if m.sessions[key].Epoch == math.MaxInt64 {
 		return Session{}, errors.New("session epoch exhausted")
 	}
 	session.Epoch = m.sessions[key].Epoch + 1
-	session.LeaseExpires = time.Now().UTC().Add(ttl)
+	session.released = false
 	m.sessions[key] = session
 	return session, nil
 }
 
-func (m *Memory) RenewSession(_ context.Context, session Session, ttl time.Duration) (Session, error) {
+func (m *Memory) active(s Session, now time.Time) bool {
+	owner, ok := m.instances[s.RelayID]
+	return !s.released && ok && owner.BootID == s.BootID && now.Before(owner.LeaseExpires)
+}
+
+func (m *Memory) BootSessions(_ context.Context, relayID, bootID string) ([]Session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	current, ok := m.sessions[sessionKey(session.NetworkID, session.NodeID)]
-	if !ok {
-		return Session{}, ErrSessionMissing
+	now := time.Now()
+	owner, ok := m.instances[relayID]
+	if !ok || owner.BootID != bootID || !now.Before(owner.LeaseExpires) {
+		return nil, ErrFenced
 	}
-	if !time.Now().UTC().Before(current.LeaseExpires) || current.RelayID != session.RelayID || current.BootID != session.BootID || current.Epoch != session.Epoch {
-		return Session{}, ErrSessionFenced
+	var result []Session
+	for _, s := range m.sessions {
+		if s.RelayID == relayID && s.BootID == bootID && !s.released {
+			result = append(result, s)
+		}
 	}
-	instance, ok := m.instances[session.RelayID]
-	if !ok || instance.BootID != session.BootID || !time.Now().UTC().Before(instance.LeaseExpires) {
-		return Session{}, ErrFenced
-	}
-	current.LeaseExpires = time.Now().UTC().Add(ttl)
-	m.sessions[sessionKey(session.NetworkID, session.NodeID)] = current
-	return current, nil
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].NetworkID != result[j].NetworkID {
+			return result[i].NetworkID < result[j].NetworkID
+		}
+		return result[i].NodeID < result[j].NodeID
+	})
+	return result, nil
 }
 
 func (m *Memory) ReleaseSession(_ context.Context, session Session) error {
@@ -143,7 +153,7 @@ func (m *Memory) ReleaseSession(_ context.Context, session Session) error {
 	key := sessionKey(session.NetworkID, session.NodeID)
 	current, ok := m.sessions[key]
 	if ok && current.RelayID == session.RelayID && current.BootID == session.BootID && current.Epoch == session.Epoch {
-		current.LeaseExpires = time.Unix(0, 0).UTC()
+		current.released = true
 		m.sessions[key] = current
 	}
 	return nil
@@ -153,7 +163,7 @@ func (m *Memory) ResolveSession(_ context.Context, networkID, nodeID string, now
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	session, ok := m.sessions[sessionKey(networkID, nodeID)]
-	if !ok || !now.UTC().Before(session.LeaseExpires) {
+	if !ok || session.released {
 		return Session{}, ErrSessionMissing
 	}
 	instance, exists := m.instances[session.RelayID]
@@ -194,4 +204,14 @@ func sessionKey(networkID, nodeID string) string {
 
 func canonicalRequired(value string) bool {
 	return value != "" && value == strings.TrimSpace(value)
+}
+
+func (m *Memory) InstanceDeadline(_ context.Context, id, boot string) (time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	instance, ok := m.instances[id]
+	if !ok || instance.BootID != boot || !time.Now().Before(instance.LeaseExpires) {
+		return time.Time{}, ErrFenced
+	}
+	return instance.LeaseExpires, nil
 }

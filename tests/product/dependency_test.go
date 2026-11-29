@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	device "github.com/endless-net/relay/api/wire"
+
 	"github.com/endless-net/relay/internal/testkit"
 	wire "github.com/endless-net/relay/internal/wire"
 )
@@ -198,12 +200,12 @@ func assertRegistryRejectsNewSession(t *testing.T, f *fixture) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	credential, err := testkit.Sign(f.private, "fixture", "node-4", time.Now().Add(time.Hour))
+	credential, proof, err := testkit.Presentation(conn.(*tls.Conn), f.public[0], f.private, "fixture", "node-4", 1, time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
-	if err := json.NewEncoder(conn).Encode(wire.ClientHello{Type: wire.MessageClientHello, ProtocolVersion: 1, Credential: *credential}); err != nil {
+	if err := json.NewEncoder(conn).Encode(device.ClientHello{Proof: proof, Type: device.MessageClientHello, ProtocolVersion: 1, Credential: credential}); err != nil {
 		t.Fatal(err)
 	}
 	var rejected wire.Error

@@ -35,10 +35,11 @@ import (
 	"testing"
 	"time"
 
+	device "github.com/endless-net/relay/api/wire"
+
 	"connectrpc.com/connect"
 	coordinatorrelay "github.com/endless-net/coordinator/api/relay/v1"
 	upstream "github.com/endless-net/coordinator/api/relay/v1/upstreamv1connect"
-	relayapi "github.com/endless-net/relay/api/relay/v1"
 	pb "github.com/endless-net/relay/internal/grpcwire"
 	"github.com/endless-net/relay/internal/testkit"
 	wire "github.com/endless-net/relay/internal/wire"
@@ -173,28 +174,57 @@ type authority struct {
 	unavailable atomic.Bool
 }
 
-func (a *authority) credential(raw *relayapi.Credential) error {
+func (a *authority) WatchAccess(ctx context.Context, _ *connect.Request[coordinatorrelay.WatchAccessRequest], stream *connect.ServerStream[coordinatorrelay.WatchAccessResponse]) error {
 	if a.unavailable.Load() {
-		return connect.NewError(connect.CodeUnavailable, errors.New("fixture_authority_unavailable"))
+		return connect.NewError(connect.CodeUnavailable, errors.New("authority unavailable"))
 	}
-	c, e := pb.CredentialToProtocol(raw)
-	if e != nil || a.revoked.Load() || c.NetworkID != "fixture" || wire.Verify(c, a.public, time.Now()) != nil {
-		return connect.NewError(connect.CodePermissionDenied, errors.New("fixture_deny"))
+	blocked := a.revoked.Load()
+	rev := uint64(1)
+	if blocked {
+		rev = 2
 	}
-	return nil
-}
-func (a *authority) AuthorizeCredential(_ context.Context, r *connect.Request[coordinatorrelay.AuthorizeCredentialRequest]) (*connect.Response[coordinatorrelay.AuthorizeCredentialResponse], error) {
-	if e := a.credential(r.Msg.Credential); e != nil {
-		return nil, e
+	if err := stream.Send(&coordinatorrelay.WatchAccessResponse{Revision: rev, Item: &coordinatorrelay.WatchAccessResponse_Begin{Begin: &coordinatorrelay.AccessSnapshotBegin{}}}); err != nil {
+		return err
 	}
-	return connect.NewResponse(&coordinatorrelay.AuthorizeCredentialResponse{}), nil
+	block := func() error {
+		return stream.Send(&coordinatorrelay.WatchAccessResponse{Revision: 2, Item: &coordinatorrelay.WatchAccessResponse_Change{Change: &coordinatorrelay.AccessChange{NetworkId: "fixture", NodeId: "node-0", Blocked: true, MinimumAccessRevision: 2}}})
+	}
+	if blocked {
+		if err := block(); err != nil {
+			return err
+		}
+	}
+	if err := stream.Send(&coordinatorrelay.WatchAccessResponse{Revision: rev, Item: &coordinatorrelay.WatchAccessResponse_CaughtUp{CaughtUp: &coordinatorrelay.AccessCaughtUp{}}}); err != nil {
+		return err
+	}
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-tick.C:
+			if a.unavailable.Load() {
+				return connect.NewError(connect.CodeUnavailable, errors.New("authority unavailable"))
+			}
+			if !blocked && a.revoked.Load() {
+				if err := block(); err != nil {
+					return err
+				}
+				blocked = true
+			}
+		}
+	}
 }
 func (a *authority) AuthorizePeerPair(_ context.Context, r *connect.Request[coordinatorrelay.AuthorizePeerPairRequest]) (*connect.Response[coordinatorrelay.AuthorizePeerPairResponse], error) {
-	if e := a.credential(r.Msg.Credential); e != nil {
-		return nil, e
+	if a.unavailable.Load() {
+		return nil, connect.NewError(connect.CodeUnavailable, errors.New("unavailable"))
+	}
+	if r.Msg.SourceNetworkId != "fixture" || a.revoked.Load() && (r.Msg.SourceNodeId == "node-0" || r.Msg.PeerId == "node-0") {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("denied"))
 	}
 	var index int
-	if _, e := fmt.Sscanf(r.Msg.Credential.NodeId, "node-%d", &index); e != nil || index%2 != 0 || r.Msg.PeerId != fmt.Sprintf("node-%d", index+1) || r.Msg.PeerNetworkId != "fixture" {
+	if _, e := fmt.Sscanf(r.Msg.SourceNodeId, "node-%d", &index); e != nil || index%2 != 0 || r.Msg.PeerId != fmt.Sprintf("node-%d", index+1) || r.Msg.PeerNetworkId != "fixture" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("fixture_pair_deny"))
 	}
 	return connect.NewResponse(&coordinatorrelay.AuthorizePeerPairResponse{}), nil
@@ -467,7 +497,7 @@ func newFixtureWithDatabaseProfile(t *testing.T, telemetryEndpoint, publicListen
 		f.public[i] = freeAddressAt(t, publicListen)
 		meshAddress, httpAddress := freeAddress(t), freeAddress(t)
 		f.diagnostics[i] = httpAddress
-		values := map[string]string{"GOMAXPROCS": "2", "ENDLESSNET_RELAY_ID": id, "ENDLESSNET_RELAY_LISTEN": f.public[i], "ENDLESSNET_RELAY_MESH_LISTEN": meshAddress, "ENDLESSNET_RELAY_MESH_ADDRESS": meshAddress, "ENDLESSNET_RELAY_COORDINATOR_ADDRESS": controlAddress, "ENDLESSNET_RELAY_HTTP_LISTEN": httpAddress, "ENDLESSNET_RELAY_WORKLOAD_API": "unix://" + filepath.Join(f.dir, id+".sock"), "ENDLESSNET_RELAY_TLS_CERT": pubCert, "ENDLESSNET_RELAY_TLS_KEY": pubKey, "ENDLESSNET_RELAY_OTEL_ENDPOINT": telemetryEndpoint}
+		values := map[string]string{"GOMAXPROCS": "2", "ENDLESSNET_RELAY_ID": id, "ENDLESSNET_RELAY_LISTEN": f.public[i], "ENDLESSNET_RELAY_DEVICE_ISSUER": "https://control.test", "ENDLESSNET_RELAY_PUBLIC_ENDPOINT": f.public[i], "ENDLESSNET_RELAY_MESH_LISTEN": meshAddress, "ENDLESSNET_RELAY_MESH_ADDRESS": meshAddress, "ENDLESSNET_RELAY_COORDINATOR_ADDRESS": controlAddress, "ENDLESSNET_RELAY_HTTP_LISTEN": httpAddress, "ENDLESSNET_RELAY_WORKLOAD_API": "unix://" + filepath.Join(f.dir, id+".sock"), "ENDLESSNET_RELAY_TLS_CERT": pubCert, "ENDLESSNET_RELAY_TLS_KEY": pubKey, "ENDLESSNET_RELAY_OTEL_ENDPOINT": telemetryEndpoint}
 		f.processes[i] = startChild(t, ctx, binaries["relay"], nil, envFor(values), f.dir)
 		waitReady(t, ctx, httpAddress)
 		if i == 0 {
@@ -476,6 +506,11 @@ func newFixtureWithDatabaseProfile(t *testing.T, telemetryEndpoint, publicListen
 		}
 	}
 	time.Sleep(7 * time.Second)
+	// The short SVID closes the original control stream. Wait for both relays
+	// to catch up on revocations over the replacement authenticated stream.
+	for _, address := range f.diagnostics {
+		waitReady(t, ctx, address)
+	}
 	return f
 }
 
@@ -505,29 +540,37 @@ func (f *fixture) client(t *testing.T, relay, index int) (net.Conn, *json.Decode
 	if e != nil {
 		t.Fatal(e)
 	}
-	credential, e := testkit.Sign(f.private, "fixture", fmt.Sprintf("node-%d", index), time.Now().Add(time.Hour))
+	credential, proof, e := testkit.Presentation(conn.(*tls.Conn), f.public[relay], f.private, "fixture", fmt.Sprintf("node-%d", index), 1, time.Now().Add(time.Hour))
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = json.NewEncoder(conn).Encode(wire.ClientHello{Type: wire.MessageClientHello, ProtocolVersion: 1, Credential: *credential, HeartbeatIntervalMS: 10000}); e != nil {
+	if e = json.NewEncoder(conn).Encode(device.ClientHello{Proof: proof, Type: device.MessageClientHello, ProtocolVersion: 1, Credential: credential, HeartbeatIntervalMS: 10000}); e != nil {
 		_ = conn.Close()
 		t.Fatal(e)
 	}
 	decoder := json.NewDecoder(bufio.NewReader(conn))
-	var ready wire.Ready
+	var ready struct {
+		Ready bool   `json:"ready"`
+		Type  string `json:"type"`
+		Error string `json:"error"`
+	}
 	if e = decoder.Decode(&ready); e != nil || !ready.Ready {
 		_ = conn.Close()
-		t.Fatal("runtime rejected fixture credential")
+		t.Fatalf("relay %d rejected device %d: decode=%v response=%q code=%q", relay, index, e, ready.Type, ready.Error)
 	}
 	return conn, decoder
 }
 
 func TestRuntimeMeshAndRevocation(t *testing.T) {
 	f := newFixture(t)
-	a, _ := f.client(t, 0, 0)
+	a, revokedReader := f.client(t, 0, 0)
 	defer func() { _ = a.Close() }()
 	b, reader := f.client(t, 1, 1)
 	defer func() { _ = b.Close() }()
+	c, _ := f.client(t, 0, 2)
+	defer func() { _ = c.Close() }()
+	d, otherReader := f.client(t, 1, 3)
+	defer func() { _ = d.Close() }()
 	payload := []byte("opaque runtime mesh proof")
 	if e := json.NewEncoder(a).Encode(wire.ClientFrame{Type: wire.MessageClientFrame, ProtocolVersion: 1, PeerID: "node-1", PeerNetworkID: "fixture", Payload: payload}); e != nil {
 		t.Fatal(e)
@@ -541,10 +584,10 @@ func TestRuntimeMeshAndRevocation(t *testing.T) {
 	t.Log("real binaries: public TLS, PostgreSQL SPIFFE TLS, control, mesh and rotated Workload API PASS")
 	f.authority.revoked.Store(true)
 	started := time.Now()
-	_ = b.SetReadDeadline(started.Add(15 * time.Second))
+	_ = a.SetReadDeadline(started.Add(15 * time.Second))
 	for {
 		var raw json.RawMessage
-		e := reader.Decode(&raw)
+		e := revokedReader.Decode(&raw)
 		if e != nil {
 			if timeout, ok := e.(net.Error); ok && timeout.Timeout() {
 				t.Fatal("revocation exceeded15s")
@@ -553,4 +596,12 @@ func TestRuntimeMeshAndRevocation(t *testing.T) {
 		}
 	}
 	t.Logf("existing session terminated after revoke in %s", time.Since(started))
+	if err := json.NewEncoder(c).Encode(wire.ClientFrame{Type: wire.MessageClientFrame, ProtocolVersion: 1, PeerID: "node-3", PeerNetworkID: "fixture", Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var other wire.ServerFrame
+	if err := otherReader.Decode(&other); err != nil || !bytes.Equal(other.Payload, payload) || other.FromNodeID != "node-2" {
+		t.Fatalf("unrelated pair after revocation: %v", err)
+	}
 }
