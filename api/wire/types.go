@@ -27,6 +27,8 @@ type DeviceClaims struct {
 	IdentityPublicKey  string    `json:"identity_public_key"`
 	NetworkID          string    `json:"network_id"`
 	NodeID             string    `json:"node_id"`
+	SessionID          string    `json:"session_id"`
+	AccessRevision     uint64    `json:"access_revision,string"`
 	ExpiresAt          time.Time `json:"expires_at"`
 }
 

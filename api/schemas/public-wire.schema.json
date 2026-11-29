@@ -108,6 +108,15 @@
         "identity_public_key": {
           "type": "string",
           "pattern": "^enp_[A-Za-z0-9_-]{43}$"
+        },
+        "session_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\S(?:[\\s\\S]*\\S)?$"
+        },
+        "access_revision": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]{0,19}$"
         }
       },
       "required": [
@@ -121,7 +130,9 @@
         "audience",
         "scope",
         "wireguard_public_key",
-        "identity_public_key"
+        "identity_public_key",
+        "session_id",
+        "access_revision"
       ]
     },
     "SigningTrustKey": {

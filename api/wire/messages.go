@@ -362,5 +362,5 @@ func validCredential(value Credential) bool {
 
 func validPresentation(fields map[string]json.RawMessage, token Credential, proof DeviceProof) bool {
 	var c, p map[string]json.RawMessage
-	return json.Unmarshal(fields["credential"], &c) == nil && hasShape(c, "algorithm key_id issuer audience scope wireguard_public_key identity_public_key network_id node_id expires_at signature", "") && validTime(c["expires_at"]) && validCredential(token) && json.Unmarshal(fields["proof"], &p) == nil && hasShape(p, "sequence signature", "") && proof.valid()
+	return json.Unmarshal(fields["credential"], &c) == nil && hasShape(c, "algorithm key_id issuer audience scope wireguard_public_key identity_public_key network_id node_id session_id access_revision expires_at signature", "") && validTime(c["expires_at"]) && validCredential(token) && json.Unmarshal(fields["proof"], &p) == nil && hasShape(p, "sequence signature", "") && proof.valid()
 }

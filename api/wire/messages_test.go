@@ -179,7 +179,7 @@ func TestCredentialSigningBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const canonical = `{"algorithm":"ed25519-relay-device-v4","key_id":"ed25519:Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0","issuer":"control.example","audience":"relay","scope":"relay:connect","wireguard_public_key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=","identity_public_key":"enp_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8","network_id":"network-A","node_id":"node-A","expires_at":"2030-01-01T00:01:00.123456789Z"}`
+	const canonical = `{"algorithm":"ed25519-relay-device-v4","key_id":"ed25519:Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0","issuer":"control.example","audience":"relay","scope":"relay:connect","wireguard_public_key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=","identity_public_key":"enp_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8","network_id":"network-A","node_id":"node-A","session_id":"session-A","access_revision":"17","expires_at":"2030-01-01T00:01:00.123456789Z"}`
 	if string(payload) != canonical {
 		t.Fatal("unexpected signing bytes", string(payload))
 	}
@@ -194,6 +194,8 @@ func TestCredentialSigningBytes(t *testing.T) {
 		"issuer":    func(c *wire.DeviceClaims) { c.Issuer = "other.example" },
 		"node":      func(c *wire.DeviceClaims) { c.NodeID = "other" },
 		"network":   func(c *wire.DeviceClaims) { c.NetworkID = "other" },
+		"session":   func(c *wire.DeviceClaims) { c.SessionID = "other" },
+		"revision":  func(c *wire.DeviceClaims) { c.AccessRevision++ },
 		"expiry":    func(c *wire.DeviceClaims) { c.ExpiresAt = c.ExpiresAt.Add(time.Hour) },
 	} {
 		changed := claims

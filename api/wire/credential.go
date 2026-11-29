@@ -27,8 +27,8 @@ func (c DeviceClaims) valid() bool {
 	return ok && hasPrefix && c.Algorithm == CredentialAlgorithm &&
 		c.Audience == RelayAudience && c.Scope == RelayConnectScope &&
 		utf8.ValidString(c.Issuer) && utf8.ValidString(c.NetworkID) && utf8.ValidString(c.NodeID) &&
-		canonicalID(c.Issuer) && canonicalID(c.NetworkID) && canonicalID(c.NodeID) &&
-		len(c.Issuer)+len(c.NetworkID)+len(c.NodeID) <= MaxLineBytes/6 &&
+		canonicalID(c.SessionID) && utf8.ValidString(c.SessionID) && c.AccessRevision != 0 && canonicalID(c.Issuer) && canonicalID(c.NetworkID) && canonicalID(c.NodeID) &&
+		len(c.Issuer)+len(c.NetworkID)+len(c.NodeID)+len(c.SessionID) <= MaxLineBytes/6 &&
 		encodedSize(base64.RawURLEncoding, key, 32) && encodedSize(base64.RawURLEncoding, identity, 32) &&
 		encodedSize(base64.StdEncoding, c.WireGuardPublicKey, 32) &&
 		!c.ExpiresAt.IsZero() && c.ExpiresAt.Year() >= 0 && c.ExpiresAt.Year() <= 9999
