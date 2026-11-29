@@ -14,7 +14,7 @@ func TestRegistryMeshInventoryExcludesUpstreamAuthority(t *testing.T) {
 		t.Fatalf("unexpected service authority: %d", file.Services().Len())
 	}
 	control := file.Services().ByName("RelayControl")
-	expected := []string{"RegisterInstance", "HeartbeatInstance", "AcquireSession", "ReconcileSessions", "ReleaseSession", "AuthorizePeer"}
+	expected := []string{"RegisterInstance", "HeartbeatInstance", "AcquireSession", "ReconcileSessions", "ReleaseSession", "AuthorizePeer", "WatchAccessChanges"}
 	if control.Methods().Len() != len(expected) {
 		t.Fatal("control inventory changed")
 	}
@@ -22,6 +22,10 @@ func TestRegistryMeshInventoryExcludesUpstreamAuthority(t *testing.T) {
 		if string(control.Methods().Get(i).Name()) != name {
 			t.Fatalf("method %d changed", i)
 		}
+	}
+	watch := control.Methods().ByName("WatchAccessChanges")
+	if !watch.IsStreamingServer() || watch.IsStreamingClient() {
+		t.Fatal("instance access changes require a server stream")
 	}
 	mesh := file.Services().ByName("RelayMesh").Methods().ByName("Connect")
 	if !mesh.IsStreamingClient() || !mesh.IsStreamingServer() {

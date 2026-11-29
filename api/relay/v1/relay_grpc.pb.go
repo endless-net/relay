@@ -20,12 +20,13 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	RelayControl_RegisterInstance_FullMethodName  = "/endlessnet.relay.v1.RelayControl/RegisterInstance"
-	RelayControl_HeartbeatInstance_FullMethodName = "/endlessnet.relay.v1.RelayControl/HeartbeatInstance"
-	RelayControl_AcquireSession_FullMethodName    = "/endlessnet.relay.v1.RelayControl/AcquireSession"
-	RelayControl_ReconcileSessions_FullMethodName = "/endlessnet.relay.v1.RelayControl/ReconcileSessions"
-	RelayControl_ReleaseSession_FullMethodName    = "/endlessnet.relay.v1.RelayControl/ReleaseSession"
-	RelayControl_AuthorizePeer_FullMethodName     = "/endlessnet.relay.v1.RelayControl/AuthorizePeer"
+	RelayControl_RegisterInstance_FullMethodName   = "/endlessnet.relay.v1.RelayControl/RegisterInstance"
+	RelayControl_HeartbeatInstance_FullMethodName  = "/endlessnet.relay.v1.RelayControl/HeartbeatInstance"
+	RelayControl_AcquireSession_FullMethodName     = "/endlessnet.relay.v1.RelayControl/AcquireSession"
+	RelayControl_ReconcileSessions_FullMethodName  = "/endlessnet.relay.v1.RelayControl/ReconcileSessions"
+	RelayControl_ReleaseSession_FullMethodName     = "/endlessnet.relay.v1.RelayControl/ReleaseSession"
+	RelayControl_AuthorizePeer_FullMethodName      = "/endlessnet.relay.v1.RelayControl/AuthorizePeer"
+	RelayControl_WatchAccessChanges_FullMethodName = "/endlessnet.relay.v1.RelayControl/WatchAccessChanges"
 )
 
 // RelayControlClient is the client API for RelayControl service.
@@ -38,6 +39,9 @@ type RelayControlClient interface {
 	ReconcileSessions(ctx context.Context, in *ReconcileSessionsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SessionRegistration], error)
 	ReleaseSession(ctx context.Context, in *ReleaseSessionRequest, opts ...grpc.CallOption) (*ReleaseSessionResponse, error)
 	AuthorizePeer(ctx context.Context, in *AuthorizePeerRequest, opts ...grpc.CallOption) (*AuthorizePeerResponse, error)
+	// One subscription per authenticated Relay instance. The upstream producer
+	// owns scopes, revision ordering and snapshot boundaries.
+	WatchAccessChanges(ctx context.Context, in *WatchAccessChangesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchAccessChangesResponse], error)
 }
 
 type relayControlClient struct {
@@ -117,6 +121,25 @@ func (c *relayControlClient) AuthorizePeer(ctx context.Context, in *AuthorizePee
 	return out, nil
 }
 
+func (c *relayControlClient) WatchAccessChanges(ctx context.Context, in *WatchAccessChangesRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchAccessChangesResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &RelayControl_ServiceDesc.Streams[1], RelayControl_WatchAccessChanges_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchAccessChangesRequest, WatchAccessChangesResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type RelayControl_WatchAccessChangesClient = grpc.ServerStreamingClient[WatchAccessChangesResponse]
+
 // RelayControlServer is the server API for RelayControl service.
 // All implementations must embed UnimplementedRelayControlServer
 // for forward compatibility.
@@ -127,6 +150,9 @@ type RelayControlServer interface {
 	ReconcileSessions(*ReconcileSessionsRequest, grpc.ServerStreamingServer[SessionRegistration]) error
 	ReleaseSession(context.Context, *ReleaseSessionRequest) (*ReleaseSessionResponse, error)
 	AuthorizePeer(context.Context, *AuthorizePeerRequest) (*AuthorizePeerResponse, error)
+	// One subscription per authenticated Relay instance. The upstream producer
+	// owns scopes, revision ordering and snapshot boundaries.
+	WatchAccessChanges(*WatchAccessChangesRequest, grpc.ServerStreamingServer[WatchAccessChangesResponse]) error
 	mustEmbedUnimplementedRelayControlServer()
 }
 
@@ -154,6 +180,9 @@ func (UnimplementedRelayControlServer) ReleaseSession(context.Context, *ReleaseS
 }
 func (UnimplementedRelayControlServer) AuthorizePeer(context.Context, *AuthorizePeerRequest) (*AuthorizePeerResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method AuthorizePeer not implemented")
+}
+func (UnimplementedRelayControlServer) WatchAccessChanges(*WatchAccessChangesRequest, grpc.ServerStreamingServer[WatchAccessChangesResponse]) error {
+	return status.Errorf(codes.Unimplemented, "method WatchAccessChanges not implemented")
 }
 func (UnimplementedRelayControlServer) mustEmbedUnimplementedRelayControlServer() {}
 func (UnimplementedRelayControlServer) testEmbeddedByValue()                      {}
@@ -277,6 +306,17 @@ func _RelayControl_AuthorizePeer_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _RelayControl_WatchAccessChanges_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchAccessChangesRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(RelayControlServer).WatchAccessChanges(m, &grpc.GenericServerStream[WatchAccessChangesRequest, WatchAccessChangesResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type RelayControl_WatchAccessChangesServer = grpc.ServerStreamingServer[WatchAccessChangesResponse]
+
 // RelayControl_ServiceDesc is the grpc.ServiceDesc for RelayControl service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -309,6 +349,11 @@ var RelayControl_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "ReconcileSessions",
 			Handler:       _RelayControl_ReconcileSessions_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WatchAccessChanges",
+			Handler:       _RelayControl_WatchAccessChanges_Handler,
 			ServerStreams: true,
 		},
 	},

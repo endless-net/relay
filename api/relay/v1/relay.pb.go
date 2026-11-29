@@ -1303,6 +1303,112 @@ func (*MeshPong) Descriptor() ([]byte, []int) {
 	return file_relay_v1_relay_proto_rawDescGZIP(), []int{19}
 }
 
+type WatchAccessChangesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	RelayId       string                 `protobuf:"bytes,1,opt,name=relay_id,json=relayId,proto3" json:"relay_id,omitempty"`
+	BootId        string                 `protobuf:"bytes,2,opt,name=boot_id,json=bootId,proto3" json:"boot_id,omitempty"`
+	AfterRevision uint64                 `protobuf:"varint,3,opt,name=after_revision,json=afterRevision,proto3" json:"after_revision,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchAccessChangesRequest) Reset() {
+	*x = WatchAccessChangesRequest{}
+	mi := &file_relay_v1_relay_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchAccessChangesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchAccessChangesRequest) ProtoMessage() {}
+
+func (x *WatchAccessChangesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_relay_v1_relay_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchAccessChangesRequest.ProtoReflect.Descriptor instead.
+func (*WatchAccessChangesRequest) Descriptor() ([]byte, []int) {
+	return file_relay_v1_relay_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *WatchAccessChangesRequest) GetRelayId() string {
+	if x != nil {
+		return x.RelayId
+	}
+	return ""
+}
+
+func (x *WatchAccessChangesRequest) GetBootId() string {
+	if x != nil {
+		return x.BootId
+	}
+	return ""
+}
+
+func (x *WatchAccessChangesRequest) GetAfterRevision() uint64 {
+	if x != nil {
+		return x.AfterRevision
+	}
+	return 0
+}
+
+type WatchAccessChangesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Serialized endlessnet.relay.v1.WatchAccessResponse from Coordinator.
+	// Forward without interpreting the event or creating another revision.
+	CoordinatorEvent []byte `protobuf:"bytes,1,opt,name=coordinator_event,json=coordinatorEvent,proto3" json:"coordinator_event,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *WatchAccessChangesResponse) Reset() {
+	*x = WatchAccessChangesResponse{}
+	mi := &file_relay_v1_relay_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchAccessChangesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchAccessChangesResponse) ProtoMessage() {}
+
+func (x *WatchAccessChangesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_relay_v1_relay_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WatchAccessChangesResponse.ProtoReflect.Descriptor instead.
+func (*WatchAccessChangesResponse) Descriptor() ([]byte, []int) {
+	return file_relay_v1_relay_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *WatchAccessChangesResponse) GetCoordinatorEvent() []byte {
+	if x != nil {
+		return x.CoordinatorEvent
+	}
+	return nil
+}
+
 var File_relay_v1_relay_proto protoreflect.FileDescriptor
 
 const file_relay_v1_relay_proto_rawDesc = "" +
@@ -1401,14 +1507,21 @@ const file_relay_v1_relay_proto_rawDesc = "" +
 	"\n" +
 	"\bMeshPing\"\n" +
 	"\n" +
-	"\bMeshPong2\xa1\x05\n" +
+	"\bMeshPong\"v\n" +
+	"\x19WatchAccessChangesRequest\x12\x19\n" +
+	"\brelay_id\x18\x01 \x01(\tR\arelayId\x12\x17\n" +
+	"\aboot_id\x18\x02 \x01(\tR\x06bootId\x12%\n" +
+	"\x0eafter_revision\x18\x03 \x01(\x04R\rafterRevision\"I\n" +
+	"\x1aWatchAccessChangesResponse\x12+\n" +
+	"\x11coordinator_event\x18\x01 \x01(\fR\x10coordinatorEvent2\x9a\x06\n" +
 	"\fRelayControl\x12o\n" +
 	"\x10RegisterInstance\x12,.endlessnet.relay.v1.RegisterInstanceRequest\x1a-.endlessnet.relay.v1.RegisterInstanceResponse\x12r\n" +
 	"\x11HeartbeatInstance\x12-.endlessnet.relay.v1.HeartbeatInstanceRequest\x1a..endlessnet.relay.v1.HeartbeatInstanceResponse\x12i\n" +
 	"\x0eAcquireSession\x12*.endlessnet.relay.v1.AcquireSessionRequest\x1a+.endlessnet.relay.v1.AcquireSessionResponse\x12n\n" +
 	"\x11ReconcileSessions\x12-.endlessnet.relay.v1.ReconcileSessionsRequest\x1a(.endlessnet.relay.v1.SessionRegistration0\x01\x12i\n" +
 	"\x0eReleaseSession\x12*.endlessnet.relay.v1.ReleaseSessionRequest\x1a+.endlessnet.relay.v1.ReleaseSessionResponse\x12f\n" +
-	"\rAuthorizePeer\x12).endlessnet.relay.v1.AuthorizePeerRequest\x1a*.endlessnet.relay.v1.AuthorizePeerResponse2^\n" +
+	"\rAuthorizePeer\x12).endlessnet.relay.v1.AuthorizePeerRequest\x1a*.endlessnet.relay.v1.AuthorizePeerResponse\x12w\n" +
+	"\x12WatchAccessChanges\x12..endlessnet.relay.v1.WatchAccessChangesRequest\x1a/.endlessnet.relay.v1.WatchAccessChangesResponse0\x012^\n" +
 	"\tRelayMesh\x12Q\n" +
 	"\aConnect\x12 .endlessnet.relay.v1.MeshMessage\x1a .endlessnet.relay.v1.MeshMessage(\x010\x01B3Z1github.com/endless-net/relay/api/relay/v1;relayv1b\x06proto3"
 
@@ -1424,28 +1537,30 @@ func file_relay_v1_relay_proto_rawDescGZIP() []byte {
 	return file_relay_v1_relay_proto_rawDescData
 }
 
-var file_relay_v1_relay_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_relay_v1_relay_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_relay_v1_relay_proto_goTypes = []any{
-	(*SigningTrustKey)(nil),           // 0: endlessnet.relay.v1.SigningTrustKey
-	(*SigningTrustBundle)(nil),        // 1: endlessnet.relay.v1.SigningTrustBundle
-	(*RelayInstance)(nil),             // 2: endlessnet.relay.v1.RelayInstance
-	(*RegisterInstanceRequest)(nil),   // 3: endlessnet.relay.v1.RegisterInstanceRequest
-	(*RegisterInstanceResponse)(nil),  // 4: endlessnet.relay.v1.RegisterInstanceResponse
-	(*HeartbeatInstanceRequest)(nil),  // 5: endlessnet.relay.v1.HeartbeatInstanceRequest
-	(*HeartbeatInstanceResponse)(nil), // 6: endlessnet.relay.v1.HeartbeatInstanceResponse
-	(*AcquireSessionRequest)(nil),     // 7: endlessnet.relay.v1.AcquireSessionRequest
-	(*AcquireSessionResponse)(nil),    // 8: endlessnet.relay.v1.AcquireSessionResponse
-	(*ReconcileSessionsRequest)(nil),  // 9: endlessnet.relay.v1.ReconcileSessionsRequest
-	(*SessionRegistration)(nil),       // 10: endlessnet.relay.v1.SessionRegistration
-	(*ReleaseSessionRequest)(nil),     // 11: endlessnet.relay.v1.ReleaseSessionRequest
-	(*ReleaseSessionResponse)(nil),    // 12: endlessnet.relay.v1.ReleaseSessionResponse
-	(*AuthorizePeerRequest)(nil),      // 13: endlessnet.relay.v1.AuthorizePeerRequest
-	(*AuthorizePeerResponse)(nil),     // 14: endlessnet.relay.v1.AuthorizePeerResponse
-	(*MeshMessage)(nil),               // 15: endlessnet.relay.v1.MeshMessage
-	(*MeshHello)(nil),                 // 16: endlessnet.relay.v1.MeshHello
-	(*MeshFrame)(nil),                 // 17: endlessnet.relay.v1.MeshFrame
-	(*MeshPing)(nil),                  // 18: endlessnet.relay.v1.MeshPing
-	(*MeshPong)(nil),                  // 19: endlessnet.relay.v1.MeshPong
+	(*SigningTrustKey)(nil),            // 0: endlessnet.relay.v1.SigningTrustKey
+	(*SigningTrustBundle)(nil),         // 1: endlessnet.relay.v1.SigningTrustBundle
+	(*RelayInstance)(nil),              // 2: endlessnet.relay.v1.RelayInstance
+	(*RegisterInstanceRequest)(nil),    // 3: endlessnet.relay.v1.RegisterInstanceRequest
+	(*RegisterInstanceResponse)(nil),   // 4: endlessnet.relay.v1.RegisterInstanceResponse
+	(*HeartbeatInstanceRequest)(nil),   // 5: endlessnet.relay.v1.HeartbeatInstanceRequest
+	(*HeartbeatInstanceResponse)(nil),  // 6: endlessnet.relay.v1.HeartbeatInstanceResponse
+	(*AcquireSessionRequest)(nil),      // 7: endlessnet.relay.v1.AcquireSessionRequest
+	(*AcquireSessionResponse)(nil),     // 8: endlessnet.relay.v1.AcquireSessionResponse
+	(*ReconcileSessionsRequest)(nil),   // 9: endlessnet.relay.v1.ReconcileSessionsRequest
+	(*SessionRegistration)(nil),        // 10: endlessnet.relay.v1.SessionRegistration
+	(*ReleaseSessionRequest)(nil),      // 11: endlessnet.relay.v1.ReleaseSessionRequest
+	(*ReleaseSessionResponse)(nil),     // 12: endlessnet.relay.v1.ReleaseSessionResponse
+	(*AuthorizePeerRequest)(nil),       // 13: endlessnet.relay.v1.AuthorizePeerRequest
+	(*AuthorizePeerResponse)(nil),      // 14: endlessnet.relay.v1.AuthorizePeerResponse
+	(*MeshMessage)(nil),                // 15: endlessnet.relay.v1.MeshMessage
+	(*MeshHello)(nil),                  // 16: endlessnet.relay.v1.MeshHello
+	(*MeshFrame)(nil),                  // 17: endlessnet.relay.v1.MeshFrame
+	(*MeshPing)(nil),                   // 18: endlessnet.relay.v1.MeshPing
+	(*MeshPong)(nil),                   // 19: endlessnet.relay.v1.MeshPong
+	(*WatchAccessChangesRequest)(nil),  // 20: endlessnet.relay.v1.WatchAccessChangesRequest
+	(*WatchAccessChangesResponse)(nil), // 21: endlessnet.relay.v1.WatchAccessChangesResponse
 }
 var file_relay_v1_relay_proto_depIdxs = []int32{
 	0,  // 0: endlessnet.relay.v1.SigningTrustBundle.keys:type_name -> endlessnet.relay.v1.SigningTrustKey
@@ -1463,16 +1578,18 @@ var file_relay_v1_relay_proto_depIdxs = []int32{
 	9,  // 12: endlessnet.relay.v1.RelayControl.ReconcileSessions:input_type -> endlessnet.relay.v1.ReconcileSessionsRequest
 	11, // 13: endlessnet.relay.v1.RelayControl.ReleaseSession:input_type -> endlessnet.relay.v1.ReleaseSessionRequest
 	13, // 14: endlessnet.relay.v1.RelayControl.AuthorizePeer:input_type -> endlessnet.relay.v1.AuthorizePeerRequest
-	15, // 15: endlessnet.relay.v1.RelayMesh.Connect:input_type -> endlessnet.relay.v1.MeshMessage
-	4,  // 16: endlessnet.relay.v1.RelayControl.RegisterInstance:output_type -> endlessnet.relay.v1.RegisterInstanceResponse
-	6,  // 17: endlessnet.relay.v1.RelayControl.HeartbeatInstance:output_type -> endlessnet.relay.v1.HeartbeatInstanceResponse
-	8,  // 18: endlessnet.relay.v1.RelayControl.AcquireSession:output_type -> endlessnet.relay.v1.AcquireSessionResponse
-	10, // 19: endlessnet.relay.v1.RelayControl.ReconcileSessions:output_type -> endlessnet.relay.v1.SessionRegistration
-	12, // 20: endlessnet.relay.v1.RelayControl.ReleaseSession:output_type -> endlessnet.relay.v1.ReleaseSessionResponse
-	14, // 21: endlessnet.relay.v1.RelayControl.AuthorizePeer:output_type -> endlessnet.relay.v1.AuthorizePeerResponse
-	15, // 22: endlessnet.relay.v1.RelayMesh.Connect:output_type -> endlessnet.relay.v1.MeshMessage
-	16, // [16:23] is the sub-list for method output_type
-	9,  // [9:16] is the sub-list for method input_type
+	20, // 15: endlessnet.relay.v1.RelayControl.WatchAccessChanges:input_type -> endlessnet.relay.v1.WatchAccessChangesRequest
+	15, // 16: endlessnet.relay.v1.RelayMesh.Connect:input_type -> endlessnet.relay.v1.MeshMessage
+	4,  // 17: endlessnet.relay.v1.RelayControl.RegisterInstance:output_type -> endlessnet.relay.v1.RegisterInstanceResponse
+	6,  // 18: endlessnet.relay.v1.RelayControl.HeartbeatInstance:output_type -> endlessnet.relay.v1.HeartbeatInstanceResponse
+	8,  // 19: endlessnet.relay.v1.RelayControl.AcquireSession:output_type -> endlessnet.relay.v1.AcquireSessionResponse
+	10, // 20: endlessnet.relay.v1.RelayControl.ReconcileSessions:output_type -> endlessnet.relay.v1.SessionRegistration
+	12, // 21: endlessnet.relay.v1.RelayControl.ReleaseSession:output_type -> endlessnet.relay.v1.ReleaseSessionResponse
+	14, // 22: endlessnet.relay.v1.RelayControl.AuthorizePeer:output_type -> endlessnet.relay.v1.AuthorizePeerResponse
+	21, // 23: endlessnet.relay.v1.RelayControl.WatchAccessChanges:output_type -> endlessnet.relay.v1.WatchAccessChangesResponse
+	15, // 24: endlessnet.relay.v1.RelayMesh.Connect:output_type -> endlessnet.relay.v1.MeshMessage
+	17, // [17:25] is the sub-list for method output_type
+	9,  // [9:17] is the sub-list for method input_type
 	9,  // [9:9] is the sub-list for extension type_name
 	9,  // [9:9] is the sub-list for extension extendee
 	0,  // [0:9] is the sub-list for field type_name
@@ -1495,7 +1612,7 @@ func file_relay_v1_relay_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_relay_v1_relay_proto_rawDesc), len(file_relay_v1_relay_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   20,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

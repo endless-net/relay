@@ -31,7 +31,7 @@
   "goimports": "v0.48.0",
   "system_007": {
     "status": "api-release-candidate",
-    "target_api_tag": "api/v0.5.1",
+    "target_api_tag": "api/v0.6.0",
     "runtime_adopted": false,
     "scope": "device credential v4, channel-bound device proof, in-session credential update, epoch-fenced registry reconciliation"
   }

@@ -11,6 +11,9 @@ service RelayControl {
   rpc ReconcileSessions(ReconcileSessionsRequest) returns (stream SessionRegistration);
   rpc ReleaseSession(ReleaseSessionRequest) returns (ReleaseSessionResponse);
   rpc AuthorizePeer(AuthorizePeerRequest) returns (AuthorizePeerResponse);
+  // One subscription per authenticated Relay instance. The upstream producer
+  // owns scopes, revision ordering and snapshot boundaries.
+  rpc WatchAccessChanges(WatchAccessChangesRequest) returns (stream WatchAccessChangesResponse);
 }
 
 service RelayMesh {
@@ -151,3 +154,15 @@ message MeshFrame {
 message MeshPing {}
 
 message MeshPong {}
+
+message WatchAccessChangesRequest {
+  string relay_id = 1;
+  string boot_id = 2;
+  uint64 after_revision = 3;
+}
+
+message WatchAccessChangesResponse {
+  // Serialized endlessnet.relay.v1.WatchAccessResponse from Coordinator.
+  // Forward without interpreting the event or creating another revision.
+  bytes coordinator_event = 1;
+}
