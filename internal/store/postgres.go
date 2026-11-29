@@ -3,9 +3,7 @@ package store
 import (
 	"context"
 	"crypto/tls"
-	"embed"
 	"errors"
-	"io/fs"
 	"net"
 	"net/url"
 	"os"
@@ -13,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/endless-net/relay/internal/storage/migrations"
 	db "github.com/endless-net/relay/internal/store/storedb"
 	"github.com/endless-net/relay/internal/tlsconfig"
 	"github.com/jackc/pgx/v5"
@@ -20,9 +19,6 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 )
-
-//go:embed migrations/*.sql
-var migrations embed.FS
 
 type Postgres struct {
 	pool         *pgxpool.Pool
@@ -96,14 +92,13 @@ func Migrate(ctx context.Context, dsn string, transport tlsconfig.DatabaseTransp
 	defer func() { _ = pool.Close() }()
 	pool.SetMaxOpenConns(1)
 
-	provider, e := goose.NewProvider(goose.DialectPostgres, pool, migrationsSubFS())
+	provider, e := goose.NewProvider(goose.DialectPostgres, pool, migrations.Files)
 	if e != nil {
 		return e
 	}
 	_, e = provider.Up(ctx)
 	return e
 }
-func migrationsSubFS() fs.FS { s, _ := fs.Sub(migrations, "migrations"); return s }
 func (p *Postgres) Close() {
 	if p.stopRotation != nil {
 		p.stopRotation()

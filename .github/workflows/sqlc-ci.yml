@@ -4,7 +4,7 @@ on:
     branches: ['main']
     paths:
       - 'sqlc.yaml'
-      - 'internal/store/migrations/**'
+      - 'internal/storage/migrations/**'
       - 'internal/store/queries.sql'
       - 'internal/store/storedb/**'
       - '.github/workflows/sqlc-ci.yml'
@@ -30,6 +30,6 @@ jobs:
           test "$(sqlc version)" = v1.30.0
           scratch=$(mktemp -d)
           trap 'rm -rf -- "$scratch"' EXIT
-          git archive HEAD -- sqlc.yaml internal/store/migrations internal/store/queries.sql | tar -xf - -C "$scratch"
+          git archive HEAD -- sqlc.yaml internal/storage/migrations internal/store/queries.sql | tar -xf - -C "$scratch"
           (cd -- "$scratch" && sqlc generate)
           diff -ru internal/store/storedb "$scratch/internal/store/storedb"

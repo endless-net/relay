@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/endless-net/relay/internal/storage/migrations"
 	db "github.com/endless-net/relay/internal/store/storedb"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -124,7 +125,7 @@ func migrateFixture(ctx context.Context, dsn string) error {
 	}
 	p := stdlib.OpenDB(*c)
 	defer func() { _ = p.Close() }()
-	provider, e := goose.NewProvider(goose.DialectPostgres, p, migrationsSubFS())
+	provider, e := goose.NewProvider(goose.DialectPostgres, p, migrations.Files)
 	if e != nil {
 		return e
 	}
