@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"os"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -15,12 +14,12 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdk "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
+	"golang.org/x/sys/unix"
 )
 
 type event struct{ name, trace string }
 type telemetry struct {
 	done         chan struct{}
-	sink         *os.File
 	tracer       trace.Tracer
 	provider     *sdk.TracerProvider
 	queue        chan event
@@ -38,22 +37,28 @@ func newTelemetry(ctx context.Context, endpoint string) (*telemetry, error) {
 		}
 		opts = append(opts, sdk.WithBatcher(exporter, sdk.WithMaxQueueSize(256), sdk.WithMaxExportBatchSize(64), sdk.WithBatchTimeout(time.Second), sdk.WithExportTimeout(time.Second)))
 	}
+	// The journal supplies stderr as a connected socket. Duplicate its descriptor
+	// so the log worker can manage write deadlines and close its own handle.
+	fd, err := unix.FcntlInt(os.Stderr.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.SetNonblock(fd, true); err != nil {
+		_ = unix.Close(fd)
+		return nil, err
+	}
+	sink := os.NewFile(uintptr(fd), "relay-stderr")
 	p := sdk.NewTracerProvider(opts...)
 	otel.SetTracerProvider(p)
 	otel.SetTextMapPropagator(propagation.TraceContext{})
 	run, cancel := context.WithCancel(context.Background())
 	t := &telemetry{tracer: p.Tracer("relay/runtime009"), provider: p, queue: make(chan event, 256), done: make(chan struct{}), cancel: cancel}
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(error) { t.exportFailed.Add(1) }))
-	sink, e := os.OpenFile("/dev/stderr", os.O_WRONLY|syscall.O_NONBLOCK, 0)
-	if e != nil {
-		_ = p.Shutdown(ctx)
-		return nil, e
-	}
-	t.sink = sink
 	logger := slog.New(slog.NewJSONHandler(sink, nil)).With("service", "relay", "component", "runtime")
 	slog.SetDefault(slog.New(safeHandler{t: t}))
 	go func() {
 		defer close(t.done)
+		defer sink.Close()
 		for {
 			select {
 			case <-run.Done():
