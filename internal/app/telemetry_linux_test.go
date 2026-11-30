@@ -34,9 +34,9 @@ func TestTelemetryJournalSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	reader := os.NewFile(uintptr(pair[0]), "journal")
-	defer reader.Close()
+	defer func() { _ = reader.Close() }()
 	writer := os.NewFile(uintptr(pair[1]), "stderr")
-	defer writer.Close()
+	defer func() { _ = writer.Close() }()
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestTelemetryJournalSocket$")
 	cmd.Env = append(os.Environ(), child+"=1")
 	cmd.Stdout = os.Stdout
@@ -48,7 +48,12 @@ func TestTelemetryJournalSocket(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = ack.Close(); _ = cmd.Wait() }()
+	defer func() {
+		_ = ack.Close()
+		if cmd.ProcessState == nil {
+			_ = cmd.Wait()
+		}
+	}()
 	if err := reader.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
 		t.Fatal(err)
 	}

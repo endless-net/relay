@@ -58,7 +58,7 @@ func newTelemetry(ctx context.Context, endpoint string) (*telemetry, error) {
 	slog.SetDefault(slog.New(safeHandler{t: t}))
 	go func() {
 		defer close(t.done)
-		defer sink.Close()
+		defer func() { _ = sink.Close() }()
 		for {
 			select {
 			case <-run.Done():
