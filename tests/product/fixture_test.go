@@ -600,19 +600,42 @@ func TestRuntimeMeshAndRevocation(t *testing.T) {
 	// A's original SVID expired during setup; success above proves automatic fresh handshakes.
 	t.Log("real binaries: public TLS, PostgreSQL SPIFFE TLS, control, mesh and rotated Workload API PASS")
 	f.authority.revoked.Store(true)
-	started := time.Now()
-	_ = a.SetReadDeadline(started.Add(15 * time.Second))
-	for {
-		var raw json.RawMessage
-		e := revokedReader.Decode(&raw)
-		if e != nil {
-			if timeout, ok := e.(net.Error); ok && timeout.Timeout() {
-				t.Fatal("revocation exceeded15s")
-			}
-			break
-		}
+	// Send on the original connection while the watch catches up. A rejected
+	// frame proves the socket survived revocation and still speaks the protocol.
+	deadline := time.Now().Add(15 * time.Second)
+	if err := a.SetDeadline(deadline); err != nil {
+		t.Fatal(err)
 	}
-	t.Logf("existing session terminated after revoke in %s", time.Since(started))
+	stopped := make(chan struct{})
+	defer close(stopped)
+	go func() {
+		tick := time.NewTicker(100 * time.Millisecond)
+		defer tick.Stop()
+		encoder := json.NewEncoder(a)
+		for {
+			select {
+			case <-stopped:
+				return
+			case <-tick.C:
+				if err := encoder.Encode(wire.ClientFrame{Type: wire.MessageClientFrame, ProtocolVersion: 1, PeerID: "node-1", PeerNetworkID: "fixture", Payload: payload}); err != nil {
+					return
+				}
+			}
+		}
+	}()
+	for {
+		var reply wire.Error
+		if err := revokedReader.Decode(&reply); err != nil {
+			t.Fatalf("original socket after revocation: %v", err)
+		}
+		if reply.Type == wire.MessageHeartbeat {
+			continue
+		}
+		if reply.Error != "pair_denied" {
+			t.Fatalf("expected pair_denied, received %q", reply.Error)
+		}
+		break
+	}
 	if err := json.NewEncoder(c).Encode(wire.ClientFrame{Type: wire.MessageClientFrame, ProtocolVersion: 1, PeerID: "node-3", PeerNetworkID: "fixture", Payload: payload}); err != nil {
 		t.Fatal(err)
 	}

@@ -39,7 +39,7 @@ func TestAccessSnapshotReplayAndScopedBlock(t *testing.T) {
 		t.Fatal("synchronized scope unavailable")
 	}
 	change(6, "session", true, 6)
-	if p.PermitsExisting(token) || !p.Allowed(other) {
+	if p.PermitsExisting(token) || p.SocketAllowed(token) || !p.Allowed(other) {
 		t.Fatal("session revocation leaked across scopes")
 	}
 	if p.disconnected() != 6 || p.Allowed(other) || !p.PermitsExisting(other) {
@@ -56,8 +56,20 @@ func TestAccessSnapshotReplayAndScopedBlock(t *testing.T) {
 	}
 	begin(8)
 	change(8, "", true, 8)
-	if p.PermitsExisting(other) || p.disconnected() != 0 {
-		t.Fatal("incomplete snapshot lost revocation or resumed partial snapshot")
+	if p.PermitsExisting(other) || !p.SocketAllowed(other) {
+		t.Fatal("snapshot block did not deny frames while preserving the node socket")
+	}
+	commit(8)
+	if p.Allowed(other) || !p.SocketAllowed(other) {
+		t.Fatal("node block must reject a fresh admission and preserve the existing socket")
+	}
+	change(9, "other", true, 9)
+	if p.SocketAllowed(other) {
+		t.Fatal("node block masked an independent session revocation")
+	}
+	begin(10)
+	if p.disconnected() != 0 {
+		t.Fatal("resumed a partial snapshot")
 	}
 }
 

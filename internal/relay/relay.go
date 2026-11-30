@@ -390,7 +390,14 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 			_ = sess.writeError("self_target")
 			return
 		}
-		if !sess.usable() || !s.allowPayload(len(frame.Payload)) || !sess.allowInboundPayload(len(frame.Payload)) {
+		if !sess.accessAllowed(sess.currentCredential()) {
+			s.metrics().recordDrop("acl")
+			if err := sess.writeError("pair_denied"); err != nil {
+				return
+			}
+			continue
+		}
+		if !sess.withinControlDeadline() || !s.allowPayload(len(frame.Payload)) || !sess.allowInboundPayload(len(frame.Payload)) {
 			s.metrics().recordDrop("bandwidth")
 			_ = sess.writeError("bandwidth_limit")
 			return
@@ -561,12 +568,12 @@ func (s *Server) peerSession(networkID, peerID string) *session {
 	return networkSessions[peerID]
 }
 
-func (s *Server) EnforceAccess() {
+func (s *Server) EnforceSessionAccess(allowed func(device.Credential) bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, network := range s.sessions {
 		for _, sess := range network {
-			if !s.AccessExisting(sess.currentCredential()) {
+			if !allowed(sess.currentCredential()) {
 				sess.revoke()
 			}
 		}
@@ -651,7 +658,7 @@ func (s *session) startWriter() {
 				err := s.writeFrame(frame)
 				s.releaseFrame(frame)
 				if err != nil {
-					if errors.Is(err, errStaleQueuedFrame) && s.usable() {
+					if errors.Is(err, errStaleQueuedFrame) && s.withinControlDeadline() {
 						s.metrics.recordDrop("fenced")
 						continue
 					}
@@ -918,13 +925,14 @@ func (s *session) releaseFrame(f protocolv1.ServerFrame) {
 	s.pool.Release(f.ReservedBytes)
 }
 func (s *session) usable() bool {
+	return s.accessAllowed != nil && s.accessAllowed(s.currentCredential()) && s.withinControlDeadline()
+}
+
+func (s *session) withinControlDeadline() bool {
 	if s.closed.Load() {
 		return false
 	}
 	credential := s.currentCredential()
-	if s.accessAllowed == nil || !s.accessAllowed(credential) {
-		return false
-	}
 	if s.controlDeadline != nil {
 		until := s.controlDeadline(credential)
 		if until.IsZero() || !time.Now().Before(until) {
@@ -973,9 +981,6 @@ func (s *session) authorizationDeadline() time.Time {
 
 func (s *session) credentialDeadline(credential device.Credential) time.Time {
 	var until time.Time
-	if s.accessAllowed == nil || !s.accessAllowed(credential) {
-		return time.Time{}
-	}
 	if s.controlDeadline != nil {
 		current := s.controlDeadline(credential)
 		if current.IsZero() {

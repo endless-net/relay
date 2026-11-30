@@ -207,7 +207,11 @@ func (r *Runtime) Start(ctx context.Context) (result error) {
 				}
 			}
 		}
-		r.worker("access_failed", func() error { return r.control.RunAccess(r.ctx, projection, r.data.EnforceAccess) })
+		r.worker("access_failed", func() error {
+			return r.control.RunAccess(r.ctx, projection, func() {
+				r.data.EnforceSessionAccess(projection.SocketAllowed)
+			})
+		})
 		r.worker("dataplane_failed", func() error { return r.data.ListenAndServe(r.ctx) })
 		for !r.data.Ready() {
 			select {

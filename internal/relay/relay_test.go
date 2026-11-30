@@ -209,16 +209,38 @@ func TestRelayAcquireSessionUsesAuthTimeout(t *testing.T) {
 	}
 }
 
-func TestAccessEventClosesSession(t *testing.T) {
+func TestSessionAccessEventClosesSession(t *testing.T) {
 	srv, roots, key, control, cancel, done := startRelayForTest(t, time.Second)
 	defer stopRelayForTest(t, cancel, done)
 	conn, _ := authenticateRelayForTest(t, srv.Addr, roots, key, "network", "node", 0)
 	defer conn.Close()
 	control.blocked.Store(true)
-	srv.EnforceAccess()
+	srv.EnforceSessionAccess(srv.AccessExisting)
 	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
 	if _, err := conn.Read(make([]byte, 1)); err == nil || isNetTimeout(err) {
 		t.Fatalf("revoked socket remained open: %v", err)
+	}
+}
+
+func TestNodeBlockPreservesActiveSocket(t *testing.T) {
+	srv, roots, key, control, cancel, done := startRelayForTest(t, time.Second)
+	defer stopRelayForTest(t, cancel, done)
+	conn, reader := authenticateRelayForTest(t, srv.Addr, roots, key, "network", "node", 0)
+	defer conn.Close()
+	control.blocked.Store(true)
+	srv.EnforceSessionAccess(func(device.Credential) bool { return true })
+	if err := conn.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		frame := protocolv1.ClientFrame{Type: protocolv1.MessageClientFrame, ProtocolVersion: protocolv1.Version, PeerNetworkID: "network", PeerID: "peer", Payload: []byte{1}}
+		if err := json.NewEncoder(conn).Encode(frame); err != nil {
+			t.Fatal(err)
+		}
+		var response protocolv1.Error
+		if err := json.NewDecoder(reader).Decode(&response); err != nil || response.Error != "pair_denied" {
+			t.Fatalf("frame on blocked socket: %v, %v", response, err)
+		}
 	}
 }
 

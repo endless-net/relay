@@ -42,6 +42,17 @@ func (p *AccessProjection) PermitsExisting(token device.Credential) bool {
 	return p.permits(token)
 }
 
+// SocketAllowed preserves session revocation and credential replacement. A
+// node-wide block still denies admission and frames on this socket.
+func (p *AccessProjection) SocketAllowed(token device.Credential) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	node := p.rules[accessScope{token.NetworkID, token.NodeID, ""}]
+	session := p.rules[accessScope{token.NetworkID, token.NodeID, token.SessionID}]
+	return (node.blocked || token.AccessRevision >= node.floor) &&
+		!session.blocked && token.AccessRevision >= session.floor
+}
+
 func (p *AccessProjection) permits(token device.Credential) bool {
 	for _, id := range []string{"", token.SessionID} {
 		rule := p.rules[accessScope{token.NetworkID, token.NodeID, id}]
@@ -150,7 +161,10 @@ func (c *Client) RunAccess(ctx context.Context, projection *AccessProjection, en
 				invalid = true
 				break
 			}
-			enforce()
+			change := event.GetChange()
+			if event.GetCaughtUp() != nil || (change != nil && (change.SessionId != "" || !change.Blocked)) {
+				enforce()
+			}
 		}
 		cancel()
 		after = projection.disconnected()
