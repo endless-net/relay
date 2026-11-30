@@ -105,7 +105,7 @@ func (r *WorkloadRuntime) ServerTLSConfig() (*tls.Config, error) {
 		return nil, errors.New("SPIFFE workload runtime is required")
 	}
 	config := spiffetlsconfig.MTLSServerConfig(r.source, r.source, spiffetlsconfig.AuthorizeMemberOf(r.trustDomain))
-	config.MinVersion = tls.VersionTLS13
+	config.MinVersion, config.MaxVersion = tls.VersionTLS13, tls.VersionTLS13
 	return config, nil
 }
 
@@ -121,7 +121,7 @@ func (r *WorkloadRuntime) ClientTLSConfig(expectedPeer string) (*tls.Config, err
 		return nil, errors.New("SPIFFE peer belongs to an unexpected trust domain")
 	}
 	config := spiffetlsconfig.MTLSClientConfig(r.source, r.source, spiffetlsconfig.AuthorizeID(peerID))
-	config.MinVersion = tls.VersionTLS13
+	config.MinVersion, config.MaxVersion = tls.VersionTLS13, tls.VersionTLS13
 	return config, nil
 }
 
@@ -137,7 +137,6 @@ func (r *WorkloadRuntime) DatabaseTLSConfig(expectedPeer, serverName string) (Da
 		return DatabaseTransport{}, err
 	}
 	config.ServerName = serverName
-	config.MaxVersion = tls.VersionTLS13
 	config.SessionTicketsDisabled = true
 	verifyPeer := func(certs []*x509.Certificate) ([][]*x509.Certificate, error) {
 		identity, _, err := x509svid.Verify(certs, r.source)
@@ -199,7 +198,7 @@ func (r *WorkloadRuntime) ClientTLSConfigForTrustDomain() (*tls.Config, error) {
 		return nil, errors.New("SPIFFE workload runtime is required")
 	}
 	config := spiffetlsconfig.MTLSClientConfig(r.source, r.source, spiffetlsconfig.AuthorizeMemberOf(r.trustDomain))
-	config.MinVersion = tls.VersionTLS13
+	config.MinVersion, config.MaxVersion = tls.VersionTLS13, tls.VersionTLS13
 	return config, nil
 }
 
@@ -208,7 +207,7 @@ func PublicServer(certFile, keyFile string) (*tls.Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("load public relay certificate: %w", err)
 	}
-	return &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS13}, nil
+	return &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS13, MaxVersion: tls.VersionTLS13}, nil
 }
 
 // Healthy checks the currently rotated local SVID; old stream peer expiry is checked separately.
