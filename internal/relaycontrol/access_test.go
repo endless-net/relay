@@ -60,3 +60,37 @@ func TestAccessSnapshotReplayAndScopedBlock(t *testing.T) {
 		t.Fatal("incomplete snapshot lost revocation or resumed partial snapshot")
 	}
 }
+
+func TestAccessRevisionGapClosesAdmissionUntilFreshSnapshot(t *testing.T) {
+	var p AccessProjection
+	token := device.Credential{DeviceClaims: device.DeviceClaims{NetworkID: "net", NodeID: "node", SessionID: "sid", AccessRevision: 4}}
+	begin := func(rev uint64) *upstream.WatchAccessResponse {
+		return &upstream.WatchAccessResponse{Revision: rev, Item: &upstream.WatchAccessResponse_Begin{Begin: &upstream.AccessSnapshotBegin{}}}
+	}
+	caughtUp := func(rev uint64) *upstream.WatchAccessResponse {
+		return &upstream.WatchAccessResponse{Revision: rev, Item: &upstream.WatchAccessResponse_CaughtUp{CaughtUp: &upstream.AccessCaughtUp{}}}
+	}
+	if err := p.apply(caughtUp(0)); err == nil || p.Ready() {
+		t.Fatal("empty resume established trust")
+	}
+	if err := p.apply(begin(4)); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.apply(caughtUp(4)); err != nil || !p.Allowed(token) {
+		t.Fatal("initial snapshot", err)
+	}
+	change := &upstream.AccessChange{NetworkId: "net", NodeId: "node", SessionId: "sid", MinimumAccessRevision: 6}
+	if err := p.apply(&upstream.WatchAccessResponse{Revision: 6, Item: &upstream.WatchAccessResponse_Change{Change: change}}); err == nil || p.Allowed(token) || p.disconnected() != 4 {
+		t.Fatal("non-contiguous update advanced admission")
+	}
+	if err := p.apply(begin(6)); err != nil {
+		t.Fatal(err)
+	}
+	change.Blocked = true
+	if err := p.apply(&upstream.WatchAccessResponse{Revision: 6, Item: &upstream.WatchAccessResponse_Change{Change: change}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.apply(caughtUp(6)); err != nil || !p.Ready() || p.PermitsExisting(token) {
+		t.Fatal("recovered snapshot lost block", err)
+	}
+}

@@ -65,11 +65,17 @@ func (p *AccessProjection) disconnected() uint64 {
 	return p.cursor
 }
 
-func (p *AccessProjection) apply(event *upstream.WatchAccessResponse) error {
+func (p *AccessProjection) apply(event *upstream.WatchAccessResponse) (err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// Stop new admissions before releasing the projection lock on protocol failure.
+	defer func() {
+		if err != nil {
+			p.ready = false
+		}
+	}()
 	invalid := errors.New("invalid access revision")
-	if event == nil || event.Revision < p.cursor {
+	if event == nil || event.Revision == 0 || event.Revision < p.cursor {
 		return invalid
 	}
 	if p.rules == nil {
@@ -85,7 +91,7 @@ func (p *AccessProjection) apply(event *upstream.WatchAccessResponse) error {
 		p.staging = make(map[accessScope]accessRule)
 	case *upstream.WatchAccessResponse_Change:
 		c := item.Change
-		if c == nil || !canonicalRequired(c.NetworkId) || !canonicalRequired(c.NodeId) || (c.SessionId != "" && !canonicalRequired(c.SessionId)) {
+		if c == nil || c.MinimumAccessRevision == 0 || c.MinimumAccessRevision > event.Revision || !canonicalRequired(c.NetworkId) || !canonicalRequired(c.NodeId) || (c.SessionId != "" && !canonicalRequired(c.SessionId)) {
 			return invalid
 		}
 		key := accessScope{c.NetworkId, c.NodeId, c.SessionId}
@@ -102,7 +108,7 @@ func (p *AccessProjection) apply(event *upstream.WatchAccessResponse) error {
 			old := p.rules[key]
 			p.rules[key] = accessRule{old.blocked || rule.blocked, max(old.floor, rule.floor)}
 		} else {
-			if event.Revision <= p.cursor || rule.floor < p.rules[key].floor {
+			if p.cursor == 0 || event.Revision != p.cursor+1 || rule.floor < p.rules[key].floor {
 				return invalid
 			}
 			p.rules[key] = rule
