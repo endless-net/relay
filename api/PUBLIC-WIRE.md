@@ -18,7 +18,6 @@ JSON Schema [`public-wire.schema.json`](schemas/public-wire.schema.json) име�
 | Credential | Токен устройства `ed25519-relay-device-v4`. Подписанные поля включают issuer, key ID, audience `relay`, scope `relay:connect`, сеть, узел, публичные ключи WireGuard и Ed25519 и время истечения UTC. Подпись кодируется в raw URL base64 |
 | SigningTrustKey / SigningTrustBundle | Bundle version 1, Ed25519 public bytes, derived SHA-256 key ID, unique keys и существующий active key; optional half-open validity interval |
 | ClientHello | Type `client_hello`, version 1, credential и proof с sequence 1. Интервал heartbeat отсутствует/0 либо 100..30000 ms. Нулевое значение не назначает production policy |
-| UpdateCredential / CredentialUpdated | Замена токена на действующем сокете. Proof включает очередной sequence. Ответ связывает sequence с принятым expires_at. |
 | ClientFrame | Type `client_frame`, version 1, explicit `peer_network_id` и `peer_id`, opaque payload |
 | ServerFrame | Type `server_frame`, version 1, explicit `from_network_id` и `from_node_id`, opaque payload |
 | Ready / Error / Heartbeat | Отдельные versioned message kinds; ready=true сообщает готовность сессии, error не grant, heartbeat time — RFC3339Nano |

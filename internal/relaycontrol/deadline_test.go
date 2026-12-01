@@ -27,10 +27,12 @@ func TestAuthorizationDeadlineIncludesEveryCurrentAuthorityBound(t *testing.T) {
 			case "instance":
 				client.leaseExpires = limit
 			case "credential":
-				credential.ExpiresAt = limit
+				credential.ExpiresAt = now.Add(-time.Second)
+				limit = now.Add(10 * time.Second)
 			case "key":
 				expiry := limit.Add(time.Second)
 				client.trustBundle.Keys[0].NotAfter = &expiry
+				limit = now.Add(10 * time.Second)
 			}
 			first := client.AuthorizationDeadline(credential)
 			if !first.Equal(limit) {

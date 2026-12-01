@@ -4,7 +4,6 @@ package product
 
 import (
 	"bytes"
-	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -13,7 +12,6 @@ import (
 	"time"
 
 	device "github.com/endless-net/relay/api/wire"
-	"github.com/endless-net/relay/internal/testkit"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -78,25 +76,6 @@ func TestFourRelayPathsSurviveOriginalCredentialExpiry(t *testing.T) {
 	}
 	original := current()
 	deliver(1)
-	newExpiry := oldExpiry.Add(time.Minute)
-	token, proof, err := testkit.Presentation(source.(*tls.Conn), f.public[0], f.private, "fixture", "node-0", 2, newExpiry)
-	if err != nil {
-		t.Fatal(err)
-	}
-	update := device.UpdateCredential{Type: device.MessageUpdateCredential, ProtocolVersion: device.Version, Credential: token, Proof: proof}
-	// Simulate loss of the first acknowledgement at the caller. Resend the same
-	// signed request on this socket and consume both replies before frame I/O.
-	for range 2 {
-		if err := writer.Encode(update); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for range 2 {
-		var ack device.CredentialUpdated
-		if err := reader.Decode(&ack); err != nil || ack.Type != device.MessageCredentialUpdated || ack.Sequence != 2 || !ack.ExpiresAt.Equal(newExpiry) {
-			t.Fatalf("invalid rotation acknowledgement (%v)", err)
-		}
-	}
 	time.Sleep(time.Until(oldExpiry.Add(100 * time.Millisecond)))
 	deliver(2)
 	if after := current(); original != after || after.epoch < 1 {

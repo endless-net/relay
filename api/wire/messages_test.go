@@ -271,26 +271,17 @@ func TestDeviceProofBindsTokenEndpointSocketAndSequence(t *testing.T) {
 	}
 	channel := bytes.Repeat([]byte{1}, 32)
 	const endpoint = "edge.example:443"
-	payload, err := wire.DeviceProofPayload(token, endpoint, channel, 2)
+	payload, err := wire.DeviceProofPayload(token, endpoint, channel, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	proof := wire.DeviceProof{Sequence: 2, Signature: base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv, payload))}
-	if !wire.VerifyDeviceProof(token, endpoint, channel, 2, proof) {
+	proof := wire.DeviceProof{Sequence: 1, Signature: base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv, payload))}
+	if !wire.VerifyDeviceProof(token, endpoint, channel, 1, proof) {
 		t.Fatal("valid device proof rejected")
 	}
 	substituted := token
 	substituted.ExpiresAt = substituted.ExpiresAt.Add(time.Minute)
-	if wire.VerifyCredential(substituted, token.Issuer, issuer, before) || wire.VerifyDeviceProof(substituted, endpoint, channel, 2, proof) || wire.VerifyDeviceProof(token, "other.example:443", channel, 2, proof) || wire.VerifyDeviceProof(token, endpoint, make([]byte, 32), 2, proof) || wire.VerifyDeviceProof(token, endpoint, channel, 3, proof) {
+	if wire.VerifyCredential(substituted, token.Issuer, issuer, before) || wire.VerifyDeviceProof(substituted, endpoint, channel, 1, proof) || wire.VerifyDeviceProof(token, "other.example:443", channel, 1, proof) || wire.VerifyDeviceProof(token, endpoint, make([]byte, 32), 1, proof) || wire.VerifyDeviceProof(token, endpoint, channel, 2, proof) {
 		t.Fatal("presentation accepted outside signed context")
-	}
-	for _, msg := range []wire.Message{&wire.UpdateCredential{Type: wire.MessageUpdateCredential, ProtocolVersion: wire.Version, Credential: token, Proof: proof}, &wire.CredentialUpdated{Type: wire.MessageCredentialUpdated, ProtocolVersion: wire.Version, Sequence: 2, ExpiresAt: token.ExpiresAt}} {
-		data, err := wire.MarshalMessage(msg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = wire.DecodeMessage(data); err != nil {
-			t.Fatal(err)
-		}
 	}
 }

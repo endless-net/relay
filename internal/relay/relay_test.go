@@ -40,7 +40,7 @@ type testControl struct {
 }
 
 func (c *testControl) AuthorizationDeadline(credential device.Credential) time.Time {
-	return credential.ExpiresAt
+	return time.Now().Add(time.Minute)
 }
 
 func (c *testControl) AcquireSession(ctx context.Context, credential device.Credential) (SessionLease, error) {
@@ -504,23 +504,33 @@ func TestFourPeersAcrossDeviceTokenExpiry(t *testing.T) {
 	control.mu.Lock()
 	epoch := control.nextEpoch
 	control.mu.Unlock()
-	next, renew := signedForSocket(t, conn, key, "network", "source", 2, time.Now().Add(time.Minute))
-	for range 2 {
-		send(device.UpdateCredential{Type: device.MessageUpdateCredential, ProtocolVersion: device.Version, Credential: next, Proof: renew})
-		msg, err := decoder.Read()
-		if err != nil {
-			t.Fatal(err)
-		}
-		ack, ok := msg.(*device.CredentialUpdated)
-		if !ok || ack.Sequence != 2 || !ack.ExpiresAt.Equal(next.ExpiresAt) {
-			t.Fatal("bad update response")
-		}
-	}
 	time.Sleep(time.Until(originalExpiry) + 10*time.Millisecond)
 	round("after")
 	control.mu.Lock()
-	defer control.mu.Unlock()
-	if control.nextEpoch != epoch {
+	after := control.nextEpoch
+	control.mu.Unlock()
+	if after != epoch {
 		t.Fatal("rotation acquired another epoch")
 	}
+	// Bind the original credential to a new TLS exporter, so expiry alone
+	// accounts for the rejected handshake.
+	stale := dialTLSForTest(t, server.Addr, roots)
+	defer stale.Close()
+	if err := stale.SetDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	token, replayProof := signedForSocket(t, stale, key, "network", "source", 1, originalExpiry)
+	if token != first {
+		t.Fatal("expected original credential")
+	}
+	if err := json.NewEncoder(stale).Encode(device.ClientHello{Type: device.MessageClientHello, ProtocolVersion: device.Version, Credential: token, Proof: replayProof}); err != nil {
+		t.Fatal(err)
+	}
+	var denied device.Error
+	if err := json.NewDecoder(stale).Decode(&denied); err != nil || denied.Error != "invalid_credential" {
+		t.Fatal("expired handshake", err, denied.Error)
+	}
+	fresh, _ := authenticateRelayForTest(t, server.Addr, roots, key, "network", "source", 0)
+	defer fresh.Close()
+
 }

@@ -123,17 +123,12 @@ func (s *Server) Fence() {
 func (s *Server) Ready() bool { return s.listening.Load() && !s.fenced.Load() }
 
 type session struct {
-	tokenChanged              chan struct{}
 	controlDeadline           func(device.Credential) time.Time
 	frameRate                 *budget.Rate
 	queueBytes                atomic.Int64
 	queueMu                   sync.Mutex
 	pool                      *budget.Bytes
 	accessAllowed             func(device.Credential) bool
-	tokenMu                   sync.RWMutex
-	sequence                  uint32
-	lastProof                 device.DeviceProof
-	trust                     func() (protocolv1.SigningTrustBundle, error)
 	networkID                 string
 	nodeID                    string
 	credential                device.Credential
@@ -296,12 +291,10 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 	authRelease()
 	sess := s.newSession(ctx, conn, writer, auth.Credential, heartbeatIntervalFromAuth(auth.HeartbeatIntervalMS))
 	sess.lease = lease
-	sess.sequence = 1
-	sess.lastProof = auth.Proof
 	_ = conn.SetWriteDeadline(time.Time{})
 	s.addSession(sess)
 	s.registrationMu.RUnlock()
-	if s.fenced.Load() || !s.AccessAllowed(auth.Credential) {
+	if s.fenced.Load() || !s.validPresentation(auth.Credential, auth.Proof, exporter, 1) {
 		sess.close()
 	}
 	s.metrics().recordSessionStart()
@@ -352,14 +345,6 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		if err := json.Unmarshal(line, &kind); err != nil {
 			return
 		}
-		if kind.Type == device.MessageUpdateCredential {
-			message, err := device.DecodeMessage(line)
-			update, ok := message.(*device.UpdateCredential)
-			if err != nil || !ok || !s.updateDeviceSession(sess, update, exporter) {
-				return
-			}
-			continue
-		}
 		if kind.Type == protocolv1.MessageHeartbeat {
 			var heartbeat protocolv1.Heartbeat
 			if e := decodeRelayLine(line, &heartbeat); e != nil {
@@ -390,7 +375,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 			_ = sess.writeError("self_target")
 			return
 		}
-		if !sess.accessAllowed(sess.currentCredential()) {
+		if !sess.accessAllowed(sess.credential) {
 			s.metrics().recordDrop("acl")
 			if err := sess.writeError("pair_denied"); err != nil {
 				return
@@ -402,7 +387,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 			_ = sess.writeError("bandwidth_limit")
 			return
 		}
-		route, err := s.authorizePeer(sess.ctx, sess.currentCredential(), sess.lease.Epoch, frame.PeerNetworkID, peerID)
+		route, err := s.authorizePeer(sess.ctx, sess.credential, sess.lease.Epoch, frame.PeerNetworkID, peerID)
 		if err != nil {
 			s.metrics().recordDrop("acl")
 			writeErr := sess.writeError("pair_denied")
@@ -484,7 +469,7 @@ func (s *Server) newSession(ctx context.Context, conn net.Conn, writer *bufio.Wr
 	pool := s.QueueBudget
 	s.admissionMu.Unlock()
 	return &session{
-		tokenChanged: make(chan struct{}, 1), frameRate: budget.NewRate(1000, 100), pool: pool, trust: s.relaySigningTrustBundle, controlDeadline: s.Control.AuthorizationDeadline, accessAllowed: s.AccessExisting,
+		frameRate: budget.NewRate(1000, 100), pool: pool, controlDeadline: s.Control.AuthorizationDeadline, accessAllowed: s.AccessExisting,
 		networkID:                 credential.NetworkID,
 		nodeID:                    credential.NodeID,
 		credential:                credential,
@@ -573,7 +558,7 @@ func (s *Server) EnforceSessionAccess(allowed func(device.Credential) bool) {
 	defer s.mu.Unlock()
 	for _, network := range s.sessions {
 		for _, sess := range network {
-			if !allowed(sess.currentCredential()) {
+			if !allowed(sess.credential) {
 				sess.revoke()
 			}
 		}
@@ -828,23 +813,6 @@ func (s *session) writeFrame(frame protocolv1.ServerFrame) (result error) {
 			deadline = until
 		}
 	}
-	credential := s.currentCredential()
-	if !credential.ExpiresAt.IsZero() && credential.ExpiresAt.Before(deadline) {
-		deadline = credential.ExpiresAt
-	}
-	if s.trust != nil {
-		bundle, err := s.trust()
-		if err != nil {
-			return errors.New("trust_unavailable")
-		}
-		key, err := bundle.Resolve(credential.KeyID, time.Now().Add(time.Second))
-		if err != nil {
-			return errors.New("trust_expired")
-		}
-		if limit := key.NotAfter; limit != nil && limit.Add(-time.Second).Before(deadline) {
-			deadline = limit.Add(-time.Second)
-		}
-	}
 	if err := s.conn.SetWriteDeadline(deadline); err != nil {
 		return err
 	}
@@ -925,34 +893,14 @@ func (s *session) releaseFrame(f protocolv1.ServerFrame) {
 	s.pool.Release(f.ReservedBytes)
 }
 func (s *session) usable() bool {
-	return s.accessAllowed != nil && s.accessAllowed(s.currentCredential()) && s.withinControlDeadline()
+	return s.accessAllowed != nil && s.accessAllowed(s.credential) && s.withinControlDeadline()
 }
 
 func (s *session) withinControlDeadline() bool {
 	if s.closed.Load() {
 		return false
 	}
-	credential := s.currentCredential()
-	if s.controlDeadline != nil {
-		until := s.controlDeadline(credential)
-		if until.IsZero() || !time.Now().Before(until) {
-			return false
-		}
-	}
-	if !credential.ExpiresAt.IsZero() && !time.Now().Before(credential.ExpiresAt) {
-		return false
-	}
-	if s.trust != nil {
-		b, e := s.trust()
-		if e != nil {
-			return false
-		}
-		_, e = b.Resolve(credential.KeyID, time.Now().Add(time.Second))
-		if e != nil {
-			return false
-		}
-	}
-	return true
+	return s.controlDeadline == nil || time.Now().Before(s.controlDeadline(s.credential))
 }
 func (s *Server) allowPayload(n int) bool {
 	s.admissionMu.Lock()
@@ -976,25 +924,8 @@ func (s *Server) allowMessage() bool {
 }
 
 func (s *session) authorizationDeadline() time.Time {
-	return s.credentialDeadline(s.currentCredential())
-}
-
-func (s *session) credentialDeadline(credential device.Credential) time.Time {
-	var until time.Time
-	if s.controlDeadline != nil {
-		current := s.controlDeadline(credential)
-		if current.IsZero() {
-			return time.Time{}
-		}
-		if until.IsZero() || current.Before(until) {
-			until = current
-		}
+	if s.controlDeadline == nil {
+		return time.Time{}
 	}
-	if !credential.ExpiresAt.IsZero() {
-		limit := credential.ExpiresAt
-		if until.IsZero() || limit.Before(until) {
-			until = limit
-		}
-	}
-	return until
+	return s.controlDeadline(s.credential)
 }

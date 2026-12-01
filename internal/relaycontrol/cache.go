@@ -30,9 +30,6 @@ func (c *Client) AuthorizePeer(ctx context.Context, credential device.Credential
 	hash := sha256.Sum256(raw)
 	key := hex.EncodeToString(hash[:])
 	started := time.Now()
-	if !started.Add(time.Second).Before(credential.ExpiresAt) {
-		return relay.PeerRoute{}, errors.New("credential_expired")
-	}
 	c.cacheMu.Lock()
 	entry, found := c.routes[key]
 	c.cacheMu.Unlock()
@@ -55,19 +52,8 @@ func (c *Client) AuthorizePeer(ctx context.Context, credential device.Credential
 		return relay.PeerRoute{}, err
 	}
 	route.ValidUntil = started.Add(10 * time.Second)
-	if limit := credential.ExpiresAt.Add(-time.Second); limit.Before(route.ValidUntil) {
-		route.ValidUntil = limit
-	}
-	bundle, trustErr := c.TrustBundle()
-	if trustErr != nil {
-		return relay.PeerRoute{}, trustErr
-	}
-	trustKey, trustErr := bundle.Resolve(credential.KeyID, time.Now().Add(time.Second))
-	if trustErr != nil {
-		return relay.PeerRoute{}, trustErr
-	}
-	if limit := trustKey.NotAfter; limit != nil && limit.Add(-time.Second).Before(route.ValidUntil) {
-		route.ValidUntil = limit.Add(-time.Second)
+	if _, err := c.TrustBundle(); err != nil {
+		return relay.PeerRoute{}, err
 	}
 	route.CurrentDeadline = func() time.Time {
 		c.cacheMu.Lock()

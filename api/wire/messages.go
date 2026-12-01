@@ -14,21 +14,19 @@ import (
 )
 
 const (
-	Version                  = 1
-	MaxFramePayloadBytes     = 65536
-	MaxLineBytes             = 147456
-	CredentialAlgorithm      = "ed25519-relay-device-v4"
-	MinHeartbeatIntervalMS   = 100
-	MaxHeartbeatIntervalMS   = 30000
-	EndpointProtocolTLS      = "relay-v1-tls"
-	MessageUpdateCredential  = "update_credential"
-	MessageCredentialUpdated = "credential_updated"
-	MessageClientHello       = "client_hello"
-	MessageClientFrame       = "client_frame"
-	MessageServerFrame       = "server_frame"
-	MessageReady             = "ready"
-	MessageError             = "error"
-	MessageHeartbeat         = "heartbeat"
+	Version                = 1
+	MaxFramePayloadBytes   = 65536
+	MaxLineBytes           = 147456
+	CredentialAlgorithm    = "ed25519-relay-device-v4"
+	MinHeartbeatIntervalMS = 100
+	MaxHeartbeatIntervalMS = 30000
+	EndpointProtocolTLS    = "relay-v1-tls"
+	MessageClientHello     = "client_hello"
+	MessageClientFrame     = "client_frame"
+	MessageServerFrame     = "server_frame"
+	MessageReady           = "ready"
+	MessageError           = "error"
+	MessageHeartbeat       = "heartbeat"
 )
 
 // ErrMessage intentionally contains no untrusted wire or credential contents.
@@ -43,20 +41,6 @@ type ClientHello struct {
 	Credential          Credential  `json:"credential"`
 	Proof               DeviceProof `json:"proof"`
 	HeartbeatIntervalMS int         `json:"heartbeat_interval_ms,omitempty"`
-}
-
-type UpdateCredential struct {
-	Type            string      `json:"type"`
-	ProtocolVersion int         `json:"protocol_version"`
-	Credential      Credential  `json:"credential"`
-	Proof           DeviceProof `json:"proof"`
-}
-
-type CredentialUpdated struct {
-	Type            string    `json:"type"`
-	ProtocolVersion int       `json:"protocol_version"`
-	Sequence        uint32    `json:"sequence"`
-	ExpiresAt       time.Time `json:"expires_at"`
 }
 
 type ClientFrame struct {
@@ -93,14 +77,12 @@ type Heartbeat struct {
 	Time            string `json:"time"`
 }
 
-func (*UpdateCredential) wireMessage()  {}
-func (*CredentialUpdated) wireMessage() {}
-func (*ClientHello) wireMessage()       {}
-func (*ClientFrame) wireMessage()       {}
-func (*ServerFrame) wireMessage()       {}
-func (*Ready) wireMessage()             {}
-func (*Error) wireMessage()             {}
-func (*Heartbeat) wireMessage()         {}
+func (*ClientHello) wireMessage() {}
+func (*ClientFrame) wireMessage() {}
+func (*ServerFrame) wireMessage() {}
+func (*Ready) wireMessage()       {}
+func (*Error) wireMessage()       {}
+func (*Heartbeat) wireMessage()   {}
 
 // Decoder preserves buffered data between NDJSON messages and bounds a line
 // including its LF delimiter. EOF in an incomplete line never returns a message.
@@ -163,10 +145,6 @@ func DecodeMessage(raw []byte) (Message, error) {
 	switch kind {
 	case MessageClientHello:
 		target, required = &ClientHello{}, "type protocol_version credential proof"
-	case MessageUpdateCredential:
-		target, required = &UpdateCredential{}, "type protocol_version credential proof"
-	case MessageCredentialUpdated:
-		target, required = &CredentialUpdated{}, "type protocol_version sequence expires_at"
 	case MessageClientFrame:
 		target, required = &ClientFrame{}, "type protocol_version peer_id peer_network_id payload"
 	case MessageServerFrame:
@@ -219,10 +197,6 @@ func boundedMessage(message Message) bool {
 			return false
 		}
 		return validCredential(m.Credential) && m.Proof.valid() && m.Type == MessageClientHello
-	case *UpdateCredential:
-		return m != nil && m.Type == MessageUpdateCredential && validCredential(m.Credential) && m.Proof.valid()
-	case *CredentialUpdated:
-		return m != nil && m.Type == MessageCredentialUpdated
 	case *ClientFrame:
 		if m == nil || len(m.Payload) == 0 || len(m.Payload) > MaxFramePayloadBytes {
 			return false
@@ -337,10 +311,6 @@ func validMessage(message Message, fields map[string]json.RawMessage) bool {
 		return m.ProtocolVersion == Version && validPresentation(fields, m.Credential, m.Proof) && m.Proof.Sequence == 1 &&
 
 			(m.HeartbeatIntervalMS == 0 || m.HeartbeatIntervalMS >= MinHeartbeatIntervalMS && m.HeartbeatIntervalMS <= MaxHeartbeatIntervalMS)
-	case *UpdateCredential:
-		return m.ProtocolVersion == Version && m.Proof.Sequence > 1 && validPresentation(fields, m.Credential, m.Proof)
-	case *CredentialUpdated:
-		return m.ProtocolVersion == Version && m.Sequence > 1 && validTime(fields["expires_at"]) && !m.ExpiresAt.IsZero()
 	case *ClientFrame:
 		return m.ProtocolVersion == Version && canonicalID(m.PeerID) && canonicalID(m.PeerNetworkID) && validPayload(m.Payload, fields["payload"])
 	case *ServerFrame:

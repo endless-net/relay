@@ -72,19 +72,13 @@ func TestConcurrentQueueCloseReleasesBudget(t *testing.T) {
 	}
 }
 
-func TestTrustKeyExpiryBoundsAnAlreadyStartedWrite(t *testing.T) {
+func TestControlDeadlineBoundsAnAlreadyStartedWrite(t *testing.T) {
 	a, b := net.Pipe()
 	defer func() { _ = a.Close(); _ = b.Close() }()
-	end := time.Now().Add(1200 * time.Millisecond)
-	// Resolve validates key material, even though this socket fixture does not sign.
-	bundle, err := wire.NewSigningTrustBundle("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
-	if err != nil {
-		t.Fatal(err)
-	}
-	bundle.Keys[0].NotAfter = &end
-	s := &session{accessAllowed: func(device.Credential) bool { return true }, conn: a, writer: bufio.NewWriter(a), credential: device.Credential{DeviceClaims: device.DeviceClaims{KeyID: bundle.ActiveKeyID}}, trust: func() (wire.SigningTrustBundle, error) { return bundle, nil }}
+	end := time.Now().Add(200 * time.Millisecond)
+	s := &session{accessAllowed: func(device.Credential) bool { return true }, conn: a, writer: bufio.NewWriter(a), controlDeadline: func(device.Credential) time.Time { return end }}
 	started := time.Now()
-	if err = s.writeFrame(wire.ServerFrame{Payload: []byte("blocked")}); err == nil {
+	if err := s.writeFrame(wire.ServerFrame{Payload: []byte("blocked")}); err == nil {
 		t.Fatal("slow write survived trust expiry")
 	}
 	if time.Since(started) > 700*time.Millisecond {
