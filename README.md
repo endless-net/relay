@@ -26,7 +26,7 @@ Runtime009 содержит две роли одного producer:
 | ENDLESSNET_RELAY_COORDINATOR_ADDRESS | Relay Coordinator host:port для dataplane |
 | ENDLESSNET_RELAY_CONTROL_LISTEN | Coordinator gRPC address, default :9445 |
 | ENDLESSNET_RELAY_UPSTREAM_URL | Network Coordinator HTTPS URL |
-| ENDLESSNET_RELAY_DATABASE_URL | Relay-owned PostgreSQL DSN, без default |
+| ENDLESSNET_RELAY_DATABASE_URL | Relay-owned PostgreSQL DSN, default — пустая строка |
 | ENDLESSNET_RELAY_DATABASE_IDENTITY | Обязательный exact SPIFFE ID PostgreSQL endpoint |
 | ENDLESSNET_RELAY_TLS_CERT / ENDLESSNET_RELAY_TLS_KEY | Только public TLS certificate/key |
 | ENDLESSNET_RELAY_WORKLOAD_API | Default unix:///run/spire/sockets/agent.sock |
@@ -143,3 +143,7 @@ Recovery tests явно перезапускают один test Coordinator (и
 автоматический production restart/failover ими не подтверждается. Unit-only CI
 эти suites не запускает. `golangci-lint run --build-tags=product ./tests/product`
 проверяет дополнительный тестовый код тем же public lint profile.
+
+## Значения по умолчанию
+
+Каждый поддерживаемый параметр имеет явный default. Полный точный список env-значений задаётся тегами envDefault в [Config](internal/app/config.go); для CLI приоритет имеют явные флаги. Пустой default означает отсутствие адреса, секрета, списка прав или факта установки. Если такие данные обязательны для выбранного режима, Validate отклоняет запуск до обслуживания запросов. Defaults не подставляют действующие секреты, не включают сбор без согласия и не обходят проверку полномочий. Корректные overrides сохраняются; некорректное непустое значение вызывает ошибку.

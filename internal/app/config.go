@@ -16,24 +16,24 @@ import (
 )
 
 type Config struct {
-	DeviceIssuer            string `env:"ENDLESSNET_RELAY_DEVICE_ISSUER"`
-	PublicEndpoint          string `env:"ENDLESSNET_RELAY_PUBLIC_ENDPOINT"`
-	DatabaseIdentity        string `env:"ENDLESSNET_RELAY_DATABASE_IDENTITY"`
-	DatabaseVerifyDNS       bool   `env:"ENDLESSNET_RELAY_DATABASE_VERIFY_DNS"`
+	DeviceIssuer            string `env:"ENDLESSNET_RELAY_DEVICE_ISSUER" envDefault:""`
+	PublicEndpoint          string `env:"ENDLESSNET_RELAY_PUBLIC_ENDPOINT" envDefault:""`
+	DatabaseIdentity        string `env:"ENDLESSNET_RELAY_DATABASE_IDENTITY" envDefault:""`
+	DatabaseVerifyDNS       bool   `env:"ENDLESSNET_RELAY_DATABASE_VERIFY_DNS" envDefault:"false"`
 	Role                    string
 	Listen                  string `env:"ENDLESSNET_RELAY_LISTEN" envDefault:":9443"`
 	MeshListen              string `env:"ENDLESSNET_RELAY_MESH_LISTEN" envDefault:":9444"`
-	MeshAddress             string `env:"ENDLESSNET_RELAY_MESH_ADDRESS"`
+	MeshAddress             string `env:"ENDLESSNET_RELAY_MESH_ADDRESS" envDefault:""`
 	ControlListen           string `env:"ENDLESSNET_RELAY_CONTROL_LISTEN" envDefault:":9445"`
 	HTTP                    string `env:"ENDLESSNET_RELAY_HTTP_LISTEN" envDefault:"127.0.0.1:9190"`
-	ID                      string `env:"ENDLESSNET_RELAY_ID"`
-	Coordinator             string `env:"ENDLESSNET_RELAY_COORDINATOR_ADDRESS"`
-	Upstream                string `env:"ENDLESSNET_RELAY_UPSTREAM_URL"`
+	ID                      string `env:"ENDLESSNET_RELAY_ID" envDefault:""`
+	Coordinator             string `env:"ENDLESSNET_RELAY_COORDINATOR_ADDRESS" envDefault:""`
+	Upstream                string `env:"ENDLESSNET_RELAY_UPSTREAM_URL" envDefault:""`
 	WorkloadAPI             string `env:"ENDLESSNET_RELAY_WORKLOAD_API" envDefault:"unix:///run/spire/sockets/agent.sock"`
-	Certificate             string `env:"ENDLESSNET_RELAY_TLS_CERT"`
-	Key                     string `env:"ENDLESSNET_RELAY_TLS_KEY"`
-	DSN                     string `env:"ENDLESSNET_RELAY_DATABASE_URL"`
-	OTel                    string `env:"ENDLESSNET_RELAY_OTEL_ENDPOINT"`
+	Certificate             string `env:"ENDLESSNET_RELAY_TLS_CERT" envDefault:""`
+	Key                     string `env:"ENDLESSNET_RELAY_TLS_KEY" envDefault:""`
+	DSN                     string `env:"ENDLESSNET_RELAY_DATABASE_URL" envDefault:""`
+	OTel                    string `env:"ENDLESSNET_RELAY_OTEL_ENDPOINT" envDefault:""`
 	Check, Version, Migrate bool
 }
 

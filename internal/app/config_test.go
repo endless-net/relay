@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"log/slog"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -62,5 +63,30 @@ func TestLogBoundaryDropsSecretsAndBoundsQueue(t *testing.T) {
 	telemetry.log("rpc", "")
 	if telemetry.dropped.Load() != 1 {
 		t.Fatal("unbounded log queue")
+	}
+}
+
+func TestConfigDefaultsAndExplicitOverrides(t *testing.T) {
+	typ := reflect.TypeFor[Config]()
+	for i := 0; i < typ.NumField(); i++ {
+		field := typ.Field(i)
+		if key := field.Tag.Get("env"); key != "" {
+			if _, ok := field.Tag.Lookup("envDefault"); !ok {
+				t.Fatal("missing default", field.Name)
+			}
+			t.Setenv(key, "")
+		}
+	}
+	c, err := Parse("relay", []string{"--version"})
+	if err != nil || c.HTTP != "127.0.0.1:9190" || c.Listen != ":9443" || c.ID != "" || c.Key != "" {
+		t.Fatal(c, err)
+	}
+	t.Setenv("ENDLESSNET_RELAY_HTTP_LISTEN", "127.0.0.1:9290")
+	c, err = Parse("relay", []string{"--version"})
+	if err != nil || c.HTTP != "127.0.0.1:9290" {
+		t.Fatal(c.HTTP, err)
+	}
+	if _, err := Parse("relay", nil); err == nil {
+		t.Fatal("defaults invented relay identity or TLS credentials")
 	}
 }
