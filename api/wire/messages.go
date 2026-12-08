@@ -17,7 +17,7 @@ const (
 	Version                = 1
 	MaxFramePayloadBytes   = 65536
 	MaxLineBytes           = 147456
-	CredentialAlgorithm    = "ed25519-relay-device-v4"
+	CredentialAlgorithm    = "ml-dsa-65-relay-device-v5"
 	MinHeartbeatIntervalMS = 100
 	MaxHeartbeatIntervalMS = 30000
 	EndpointProtocolTLS    = "relay-v1-tls"
@@ -327,7 +327,7 @@ func validMessage(message Message, fields map[string]json.RawMessage) bool {
 }
 
 func validCredential(value Credential) bool {
-	return value.valid() && encodedSize(base64.RawURLEncoding, value.Signature, 64)
+	return value.valid() && encodedSize(base64.RawURLEncoding, value.Signature, SignatureSize)
 }
 
 func validPresentation(fields map[string]json.RawMessage, token Credential, proof DeviceProof) bool {

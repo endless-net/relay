@@ -21,7 +21,7 @@ import (
 )
 
 const schemaPath = "schemas/public-wire.schema.json"
-const schemaID = "urn:endlessnet:relay:public-wire:v1"
+const schemaID = "urn:endlessnet:relay:public-wire:v2"
 const definitions = "#/$defs/"
 
 type closedLoader struct{}
@@ -307,11 +307,11 @@ func validateSemantics(definition string, data []byte, at string) error {
 			}
 			seen[key.ID] = true
 			public, err := base64.RawURLEncoding.DecodeString(key.Public)
-			if err != nil || len(public) != 32 {
+			if err != nil || len(public) != 1952 {
 				return errors.New("invalid trust public key")
 			}
 			digest := sha256.Sum256(public)
-			if key.ID != "ed25519:"+base64.RawURLEncoding.EncodeToString(digest[:]) {
+			if key.ID != "ml-dsa-65:"+base64.RawURLEncoding.EncodeToString(digest[:]) {
 				return errors.New("trust key identity mismatch")
 			}
 			if key.NotBefore != nil && key.NotAfter != nil && !key.NotAfter.After(*key.NotBefore) {
@@ -331,7 +331,7 @@ func validateSemantics(definition string, data []byte, at string) error {
 		}
 		// Only the shape of the synthetic signature is checked.
 		signature, err := base64.RawURLEncoding.DecodeString(credential.Signature)
-		if err != nil || len(signature) != 64 {
+		if err != nil || len(signature) != 3309 {
 			return errors.New("invalid signature bytes")
 		}
 		clock, err := parseTimestamp(at)

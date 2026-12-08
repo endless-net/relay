@@ -346,5 +346,17 @@
     "schema": "schemas/public-wire.schema.json#/$defs/EndpointSnapshot",
     "instance": "fixtures/EndpointSnapshot.version-overflow.invalid.json",
     "valid": false
+  },
+  {
+    "name": "Credential.ed25519.invalid",
+    "schema": "schemas/public-wire.schema.json#/$defs/Credential",
+    "instance": "fixtures/Credential.ed25519.invalid.json",
+    "valid": false
+  },
+  {
+    "name": "ClientHello.ed25519.invalid",
+    "schema": "schemas/public-wire.schema.json#/$defs/ClientHello",
+    "instance": "fixtures/ClientHello.ed25519.invalid.json",
+    "valid": false
   }
 ]

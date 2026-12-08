@@ -2,7 +2,7 @@ package wire_test
 
 import (
 	"bytes"
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -179,17 +179,17 @@ func TestCredentialSigningBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const canonical = `{"algorithm":"ed25519-relay-device-v4","key_id":"ed25519:Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0","issuer":"control.example","audience":"relay","scope":"relay:connect","wireguard_public_key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=","identity_public_key":"enp_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8","network_id":"network-A","node_id":"node-A","session_id":"session-A","access_revision":"17","expires_at":"2030-01-01T00:01:00.123456789Z"}`
+	const canonical = `{"algorithm":"ml-dsa-65-relay-device-v5","key_id":"ml-dsa-65:3H1ffDknwuDhVQX_jBt262hlNVnE7PaUOvoq3Sa-qqw","issuer":"control.example","audience":"relay","scope":"relay:connect","wireguard_public_key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=","identity_public_key":"enp_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-PyAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4_ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8","network_id":"network-A","node_id":"node-A","session_id":"session-A","access_revision":"17","expires_at":"2030-01-01T00:01:00.123456789Z"}`
 	if string(payload) != canonical {
 		t.Fatal("unexpected signing bytes", string(payload))
 	}
-	pub, priv, err := ed25519.GenerateKey(nil)
+	pub, priv, err := generateKey(t)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig := ed25519.Sign(priv, payload)
+	sig := sign(t, priv, payload)
 	for name, modify := range map[string]func(*wire.DeviceClaims){
-		"identity":  func(c *wire.DeviceClaims) { c.IdentityPublicKey = "enp_" + strings.Repeat("B", 42) + "A" },
+		"identity":  func(c *wire.DeviceClaims) { c.IdentityPublicKey = "enp_" + strings.Repeat("B", 2602) + "A" },
 		"wireguard": func(c *wire.DeviceClaims) { c.WireGuardPublicKey = strings.Repeat("A", 43) + "=" },
 		"issuer":    func(c *wire.DeviceClaims) { c.Issuer = "other.example" },
 		"node":      func(c *wire.DeviceClaims) { c.NodeID = "other" },
@@ -201,7 +201,7 @@ func TestCredentialSigningBytes(t *testing.T) {
 		changed := claims
 		modify(&changed)
 		other, err := wire.CredentialSigningPayload(changed)
-		if err != nil || ed25519.Verify(pub, other, sig) {
+		if err != nil || mldsa.Verify(pub, other, sig, nil) == nil {
 			t.Errorf("%s binding: %v", name, err)
 		}
 	}
@@ -249,24 +249,24 @@ func TestDeviceProofBindsTokenEndpointSocketAndSequence(t *testing.T) {
 	if err = json.Unmarshal(raw, &token); err != nil {
 		t.Fatal(err)
 	}
-	device, priv, err := ed25519.GenerateKey(nil)
+	device, priv, err := generateKey(t)
 	if err != nil {
 		t.Fatal(err)
 	}
-	issuer, signer, err := ed25519.GenerateKey(nil)
+	issuer, signer, err := generateKey(t)
 	if err != nil {
 		t.Fatal(err)
 	}
-	digest := sha256.Sum256(issuer)
-	token.KeyID = "ed25519:" + base64.RawURLEncoding.EncodeToString(digest[:])
-	token.IdentityPublicKey = "enp_" + base64.RawURLEncoding.EncodeToString(device)
+	digest := sha256.Sum256(issuer.Bytes())
+	token.KeyID = wire.KeyIDPrefix + base64.RawURLEncoding.EncodeToString(digest[:])
+	token.IdentityPublicKey = "enp_" + base64.RawURLEncoding.EncodeToString(device.Bytes())
 	claims, err := wire.CredentialSigningPayload(token.DeviceClaims)
 	if err != nil {
 		t.Fatal(err)
 	}
-	token.Signature = base64.RawURLEncoding.EncodeToString(ed25519.Sign(signer, claims))
+	token.Signature = base64.RawURLEncoding.EncodeToString(sign(t, signer, claims))
 	before := token.ExpiresAt.Add(-time.Nanosecond)
-	if !wire.VerifyCredential(token, token.Issuer, issuer, before) || wire.VerifyCredential(token, token.Issuer, issuer, token.ExpiresAt) || wire.VerifyCredential(token, "other", issuer, before) || wire.VerifyCredential(token, token.Issuer, device, before) {
+	if !wire.VerifyCredential(token, token.Issuer, issuer.Bytes(), before) || wire.VerifyCredential(token, token.Issuer, issuer.Bytes(), token.ExpiresAt) || wire.VerifyCredential(token, "other", issuer.Bytes(), before) || wire.VerifyCredential(token, token.Issuer, device.Bytes(), before) {
 		t.Fatal("issuer signature, expiry or trust binding")
 	}
 	channel := bytes.Repeat([]byte{1}, 32)
@@ -275,13 +275,30 @@ func TestDeviceProofBindsTokenEndpointSocketAndSequence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proof := wire.DeviceProof{Sequence: 1, Signature: base64.RawURLEncoding.EncodeToString(ed25519.Sign(priv, payload))}
+	proof := wire.DeviceProof{Sequence: 1, Signature: base64.RawURLEncoding.EncodeToString(sign(t, priv, payload))}
 	if !wire.VerifyDeviceProof(token, endpoint, channel, 1, proof) {
 		t.Fatal("valid device proof rejected")
 	}
 	substituted := token
 	substituted.ExpiresAt = substituted.ExpiresAt.Add(time.Minute)
-	if wire.VerifyCredential(substituted, token.Issuer, issuer, before) || wire.VerifyDeviceProof(substituted, endpoint, channel, 1, proof) || wire.VerifyDeviceProof(token, "other.example:443", channel, 1, proof) || wire.VerifyDeviceProof(token, endpoint, make([]byte, 32), 1, proof) || wire.VerifyDeviceProof(token, endpoint, channel, 2, proof) {
+	if wire.VerifyCredential(substituted, token.Issuer, issuer.Bytes(), before) || wire.VerifyDeviceProof(substituted, endpoint, channel, 1, proof) || wire.VerifyDeviceProof(token, "other.example:443", channel, 1, proof) || wire.VerifyDeviceProof(token, endpoint, make([]byte, 32), 1, proof) || wire.VerifyDeviceProof(token, endpoint, channel, 2, proof) {
 		t.Fatal("presentation accepted outside signed context")
 	}
+}
+
+func generateKey(t *testing.T) (*mldsa.PublicKey, *mldsa.PrivateKey, error) {
+	t.Helper()
+	private, err := mldsa.GenerateKey(mldsa.MLDSA65())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return private.PublicKey(), private, nil
+}
+func sign(t *testing.T, private *mldsa.PrivateKey, message []byte) []byte {
+	t.Helper()
+	signature, err := private.SignDeterministic(message, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signature
 }

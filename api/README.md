@@ -16,7 +16,7 @@ AcquireSession и ReleaseSession относятся к регистрации с
 unknown kinds/versions, canonical base64, timestamp и пределы 65536 decoded
 payload bytes / 147456 bytes на LF-ended line. После malformed/oversized line
 stream decoder больше не используется. Его владелец задаёт I/O deadlines и TLS.
-`CredentialSigningPayload` формирует canonical JSON подписанного токена устройства v4. Relay проверяет issuer по настроенному домену доверия. Формат публичных ключей совпадает с регистрацией устройства. Синтетические fixtures не credentials.
+`CredentialSigningPayload` формирует canonical JSON подписанного токена устройства v5. Relay проверяет issuer по настроенному домену доверия. Формат публичных ключей совпадает с регистрацией устройства. Синтетические fixtures не credentials.
 
 Wire v1, forwarding и прежние API types сохраняются. Consumer получает новый
 SDK только после успешного main CI/API release и exact published pin, без
@@ -35,8 +35,7 @@ consumer закрепляет точную опубликованную верс
 Короткий CI включает unit/static checks, без integration/E2E и Buf breaking.
 Исторические сравнения ниже — provenance, а не обязательство совместимости.
 
-Producer — Relay, RB-relay. Требования находятся в
-[единой спецификации workspace](../../../specs/001-endlessnet-project/spec.md).
+Producer — Relay, RB-relay. Этот каталог содержит автономный публичный контракт.
 Самостоятельный module — `github.com/endless-net/relay/api`, generated Go/gRPC
 package — `github.com/endless-net/relay/api/relay/v1`. Runtime/handlers/storage
 и host provisioning/deploy/activation не входят в API-модуль.
@@ -67,8 +66,7 @@ protobuf fields — runtime behavior; tests preservation unknown bytes в SDK
 
 Exact source/tool/runtime pins: [toolchain.json](toolchain.json). Buf1.50.0,
 protoc-gen-go1.36.10 и protoc-gen-go-grpc1.5.1 — локальные инструменты; remote
-plugins и schema registry не используются. Go минимум1.26.0 из реальных
-runtime dependency constraints.
+plugins и schema registry не используются. Go минимум1.27.4 для `crypto/mldsa`.
 
 ```bash
 buf format --diff --exit-code
@@ -108,7 +106,7 @@ findings GO-2026-6617/6612/6611/6603 в `v0.58.0`. Транзитивные
 
 Public dataplane JSON shapes, framing, limits и offline vectors находятся в
 [PUBLIC-WIRE.md](PUBLIC-WIRE.md), отдельно от registry/mesh Protobuf. Схема
-`urn:endlessnet:relay:public-wire:v1` остаётся producer-owned. Эти fixtures
+`urn:endlessnet:relay:public-wire:v2` остаётся producer-owned. Эти fixtures
 не подтверждают подпись, доверенную ротацию, pair authorization или production.
 
 
@@ -134,3 +132,23 @@ v0.1.0; зависимый переход запрещён до выпуска �
 Unix nano field. Golden fixture roundtrip и nanosecond/uint64 precision проверяются
 unit tests. DTO сами не подтверждают подпись, trust, expiry, pair authorization
 или production readiness. Private keys и runtime в эту API-поставку не входят.
+
+
+## Кандидат api/v0.7.0: ML-DSA-65
+
+Поверх опубликованного `api/v0.6.1` (`0b45422a547d618302e62ea7a65e26f81bca9d17`)
+подготовлен несовместимый контракт `ml-dsa-65-relay-device-v5`.
+Credential и device proof используют pure ML-DSA-65 над исходным каноническим
+сообщением, с пустым контекстом. Identity key: `enp_` + raw URL base64 1952 байт;
+key ID издателя: `ml-dsa-65:` + raw URL base64 SHA-256 публичного ключа.
+Подпись — 3309 байт (4412 символов raw URL base64). Proof domain и TLS exporter
+label имеют версию2; bundle shape — version2. Schema URI — public-wire:v2.
+Алгоритм задаёт версионированный формат, fallback на Ed25519 отсутствует.
+
+Внешний JSON framing version1, endpoint protocol `relay-v1-tls`, предел строки
+147456 байт включая LF и opaque payload 65536 байт сохраняются. Новый hello
+содержит ключ1952 и две подписи3309 байт; codec по-прежнему проверяет предел
+всей строки до обработки. Проверки подписи не заменяют доверенный issuer/purpose,
+сроки ключей, авторизацию пары, sequence/replay и проверку TLS у runtime.
+Protobuf registry/mesh SDK не меняется. Runtime и его API pin этой поставкой
+не переключаются; публикация и native Ubuntu26.04 CI проверяются отдельно.

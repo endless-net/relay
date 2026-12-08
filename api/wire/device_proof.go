@@ -1,7 +1,6 @@
 package wire
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -10,7 +9,7 @@ import (
 )
 
 // Export 32 bytes from the established TLS connection with this label and nil context.
-const DeviceProofExporterLabel = "EXPORTER-EndlessNet-Relay-Device-Proof-v1"
+const DeviceProofExporterLabel = "EXPORTER-EndlessNet-Relay-Device-Proof-v2"
 
 type DeviceProof struct {
 	Sequence  uint32 `json:"sequence"`
@@ -18,7 +17,7 @@ type DeviceProof struct {
 }
 
 func (p DeviceProof) valid() bool {
-	return p.Sequence != 0 && encodedSize(base64.RawURLEncoding, p.Signature, ed25519.SignatureSize)
+	return p.Sequence != 0 && encodedSize(base64.RawURLEncoding, p.Signature, SignatureSize)
 }
 
 // Relay and Client use their own authenticated endpoint and TLS exporter. The
@@ -40,7 +39,7 @@ func DeviceProofPayload(token Credential, endpoint string, exporter []byte, sequ
 		Token    []byte `json:"token_sha256"`
 		Channel  []byte `json:"channel"`
 		Sequence uint32 `json:"sequence"`
-	}{"endlessnet-relay-device-proof-v1", endpoint, digest[:], exporter, sequence})
+	}{"endlessnet-relay-device-proof-v2", endpoint, digest[:], exporter, sequence})
 }
 
 // VerifyDeviceProof checks key possession after the issuer signature, trust
@@ -55,5 +54,5 @@ func VerifyDeviceProof(token Credential, endpoint string, exporter []byte, expec
 	}
 	key, _ := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(token.IdentityPublicKey, "enp_"))
 	sig, _ := base64.RawURLEncoding.DecodeString(proof.Signature)
-	return ed25519.Verify(ed25519.PublicKey(key), payload, sig)
+	return verifySignature(key, payload, sig)
 }

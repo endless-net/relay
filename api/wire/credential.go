@@ -1,7 +1,7 @@
 package wire
 
 import (
-	"crypto/ed25519"
+	"crypto/mldsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -13,6 +13,14 @@ import (
 const RelayAudience = "relay"
 const RelayConnectScope = "relay:connect"
 
+// The credential version selects pure ML-DSA-65 over canonical JSON, with empty
+// context. Key IDs bind the algorithm and SHA-256 of the raw public key.
+const (
+	PublicKeySize = mldsa.MLDSA65PublicKeySize
+	SignatureSize = mldsa.MLDSA65SignatureSize
+	KeyIDPrefix   = "ml-dsa-65:"
+)
+
 func encodedSize(encoding *base64.Encoding, value string, size int) bool {
 	if len(value) != encoding.EncodedLen(size) {
 		return false
@@ -22,14 +30,14 @@ func encodedSize(encoding *base64.Encoding, value string, size int) bool {
 }
 
 func (c DeviceClaims) valid() bool {
-	key, ok := strings.CutPrefix(c.KeyID, "ed25519:")
+	key, ok := strings.CutPrefix(c.KeyID, KeyIDPrefix)
 	identity, hasPrefix := strings.CutPrefix(c.IdentityPublicKey, "enp_")
 	return ok && hasPrefix && c.Algorithm == CredentialAlgorithm &&
 		c.Audience == RelayAudience && c.Scope == RelayConnectScope &&
 		utf8.ValidString(c.Issuer) && utf8.ValidString(c.NetworkID) && utf8.ValidString(c.NodeID) &&
 		canonicalID(c.SessionID) && utf8.ValidString(c.SessionID) && c.AccessRevision != 0 && canonicalID(c.Issuer) && canonicalID(c.NetworkID) && canonicalID(c.NodeID) &&
 		len(c.Issuer)+len(c.NetworkID)+len(c.NodeID)+len(c.SessionID) <= MaxLineBytes/6 &&
-		encodedSize(base64.RawURLEncoding, key, 32) && encodedSize(base64.RawURLEncoding, identity, 32) &&
+		encodedSize(base64.RawURLEncoding, key, 32) && encodedSize(base64.RawURLEncoding, identity, PublicKeySize) &&
 		encodedSize(base64.StdEncoding, c.WireGuardPublicKey, 32) &&
 		!c.ExpiresAt.IsZero() && c.ExpiresAt.Year() >= 0 && c.ExpiresAt.Year() <= 9999
 }
@@ -50,12 +58,12 @@ func CredentialSigningPayload(claims DeviceClaims) ([]byte, error) {
 
 // VerifyCredential uses the currently trusted public key for this purpose and
 // issuer. Key revocation and key validity windows are owned by the trust bundle.
-func VerifyCredential(token Credential, issuer string, publicKey ed25519.PublicKey, now time.Time) bool {
-	if len(publicKey) != ed25519.PublicKeySize || now.IsZero() || !now.Before(token.ExpiresAt) || token.Issuer != issuer || !validCredential(token) {
+func VerifyCredential(token Credential, issuer string, publicKey []byte, now time.Time) bool {
+	if len(publicKey) != PublicKeySize || now.IsZero() || !now.Before(token.ExpiresAt) || token.Issuer != issuer || !validCredential(token) {
 		return false
 	}
 	digest := sha256.Sum256(publicKey)
-	if token.KeyID != "ed25519:"+base64.RawURLEncoding.EncodeToString(digest[:]) {
+	if token.KeyID != KeyIDPrefix+base64.RawURLEncoding.EncodeToString(digest[:]) {
 		return false
 	}
 	payload, err := CredentialSigningPayload(token.DeviceClaims)
@@ -63,5 +71,13 @@ func VerifyCredential(token Credential, issuer string, publicKey ed25519.PublicK
 		return false
 	}
 	signature, _ := base64.RawURLEncoding.DecodeString(token.Signature)
-	return ed25519.Verify(publicKey, payload, signature)
+	return verifySignature(publicKey, payload, signature)
+}
+
+func verifySignature(public, message, signature []byte) bool {
+	if len(public) != PublicKeySize || len(signature) != SignatureSize {
+		return false
+	}
+	key, err := mldsa.NewPublicKey(mldsa.MLDSA65(), public)
+	return err == nil && mldsa.Verify(key, message, signature, nil) == nil
 }

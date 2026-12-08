@@ -10,7 +10,7 @@
   "buf": "1.50.0",
   "protoc-gen-go": "v1.36.10",
   "protoc-gen-go-grpc": "v1.5.1",
-  "go": "1.26.0 minimum",
+  "go": "1.27.4 minimum",
   "remote_plugins": false,
   "schema_registry": false,
   "module": "github.com/endless-net/relay/api",
@@ -34,5 +34,19 @@
     "target_api_tag": "api/v0.6.0",
     "runtime_adopted": false,
     "scope": "device credential v4, channel-bound device proof, in-session credential update, epoch-fenced registry reconciliation"
+  },
+  "pqc": {
+    "status": "candidate-unreleased",
+    "target_api_tag": "api/v0.7.0",
+    "source_revision": "c0c343d8041eda6922a495699b1235adcd897765",
+    "published_baseline": "api/v0.6.1",
+    "baseline_revision": "0b45422a547d618302e62ea7a65e26f81bca9d17",
+    "credential_algorithm": "ml-dsa-65-relay-device-v5",
+    "proof_version": 2,
+    "trust_bundle_version": 2,
+    "signature": "pure ML-DSA-65, original message, empty context",
+    "public_key_bytes": 1952,
+    "signature_bytes": 3309,
+    "runtime_adopted": false
   }
 }
