@@ -13,10 +13,8 @@ github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2
 github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=
 github.com/endless-net/coordinator/api v0.65.1 h1:MDcxN3yICuH6lyCzkHXJAhxi5VwDBG0UIEV5cc1A4RU=
 github.com/endless-net/coordinator/api v0.65.1/go.mod h1:w7Y0M/x3DIB5SlxgDjMbIpRwm+iPIf6Xn3yGHZK8y/M=
-github.com/endless-net/relay/api v0.6.0 h1:lnkcU8o0nxEvkloAJMJKELhX+NpiI58fzVODLQtQlZU=
-github.com/endless-net/relay/api v0.6.0/go.mod h1:Me41AO/tzByDuimmKoHCOVhUZu86Hx5oXpNuGrMx+g4=
-github.com/endless-net/relay/api v0.6.1 h1:6TOq1MjWEogd2b7u8qhder8eDjfQc4H2fdhtLF3QF28=
-github.com/endless-net/relay/api v0.6.1/go.mod h1:Me41AO/tzByDuimmKoHCOVhUZu86Hx5oXpNuGrMx+g4=
+github.com/endless-net/relay/api v0.7.0 h1:Y/fTdSiop/dZ0XWa2nxpsmXA3lacV4MNBmKzbOFbDyw=
+github.com/endless-net/relay/api v0.7.0/go.mod h1:YoGN/06mnvxoUkv3Bojnblh13zym0rg8AyW/MYkC9Xc=
 github.com/go-jose/go-jose/v4 v4.1.6 h1:sNRkftxFJxwsILiQukqp5z83QBSmntVwmgRY7AqBDO4=
 github.com/go-jose/go-jose/v4 v4.1.6/go.mod h1:x4oUasVrzR7071A4TnHLGSPpNOm2a21K9Kf04k1rs08=
 github.com/go-logr/logr v1.2.2/go.mod h1:jdQByPbusPIv2/zmleS9BjJVeZ6kBagPoEUsqbVz/1A=

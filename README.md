@@ -76,6 +76,24 @@ Revoke Relay-пути≤15с — цель приёмки. Перед отпра�
 Новый boot того же relay_id не захватывает живой прежний instance lease;
 до его expiry новый процесс может получить безопасный отказ запуска.
 
+## Подписи допуска устройства
+
+Runtime закрепляет Relay API `v0.7.0`: credential
+`ml-dsa-65-relay-device-v5`, device proof/exporter v2 и trust bundle2.
+Издатель и устройство подписывают исходные canonical bytes pure ML-DSA-65
+с пустым context; public key1952 bytes, signature3309 bytes. Старые
+алгоритмы, bundle1 и неизвестные ключи отклоняются. Purpose trust, срок ключа,
+issuer/scope, текущий допуск Node/Network, sequence и TLS channel binding
+проверяются до приёма соединения; истечение credential ограничивает новые
+handshakes, отзыв действующей сессии проверяется отдельно.
+
+Outer framing1, endpoint `relay-v1-tls`, предел строки147456 bytes с LF
+и opaque payload65536 bytes сохранены. Relay не расшифровывает payload.
+Public TLS и SPIFFE mTLS используют прежнюю внешнюю политику. Приватный
+Service Kit не добавляется; upstream Coordinator остаётся по опубликованному
+API `v0.65.1`, используемые RelayUpstream RPC и protobuf trust DTO подходят
+без изменения схемы. Обновление подписи не означает переключение production.
+
 ## Проверка и ограничения
 
 Базовый unit-only CI: [AGENTS.md](AGENTS.md), `go run ./scripts/ci check`.

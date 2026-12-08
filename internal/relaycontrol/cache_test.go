@@ -2,6 +2,7 @@ package relaycontrol
 
 import (
 	"context"
+	"crypto/mldsa"
 	"encoding/base64"
 	"testing"
 	"time"
@@ -33,7 +34,7 @@ func (s *pairControl) AuthorizePeer(_ context.Context, r *relayapi.AuthorizePeer
 }
 
 func TestCacheBindsWholeCredentialAndInvalidatesDeny(t *testing.T) {
-	bundle, e := wire.NewSigningTrustBundle(base64.RawURLEncoding.EncodeToString(make([]byte, 32)))
+	bundle, e := wire.NewSigningTrustBundle(base64.RawURLEncoding.EncodeToString(make([]byte, mldsa.MLDSA65PublicKeySize)))
 	if e != nil {
 		t.Fatal(e)
 	}

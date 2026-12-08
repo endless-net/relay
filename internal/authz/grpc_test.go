@@ -2,6 +2,7 @@ package authz
 
 import (
 	"context"
+	"crypto/mldsa"
 	"encoding/base64"
 	"errors"
 	"testing"
@@ -71,7 +72,7 @@ func TestDenyAndUnknownResponsesDoNotGrant(t *testing.T) {
 }
 
 func TestTrustProjectionUsesRelayOwnedTypes(t *testing.T) {
-	bundle, e := wire.NewSigningTrustBundle(base64.RawURLEncoding.EncodeToString(make([]byte, 32)))
+	bundle, e := wire.NewSigningTrustBundle(base64.RawURLEncoding.EncodeToString(make([]byte, mldsa.MLDSA65PublicKeySize)))
 	if e != nil {
 		t.Fatal(e)
 	}

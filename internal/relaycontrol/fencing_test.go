@@ -2,6 +2,7 @@ package relaycontrol
 
 import (
 	"context"
+	"crypto/mldsa"
 	"encoding/base64"
 	"testing"
 	"time"
@@ -28,7 +29,7 @@ func (a *auditHungControl) HeartbeatInstance(ctx context.Context, _ *relayapi.He
 	return nil, ctx.Err()
 }
 func TestRegressionHungHeartbeatMustFence(t *testing.T) {
-	bundle, err := protocolv1.NewSigningTrustBundle(base64.RawURLEncoding.EncodeToString(make([]byte, 32)))
+	bundle, err := protocolv1.NewSigningTrustBundle(base64.RawURLEncoding.EncodeToString(make([]byte, mldsa.MLDSA65PublicKeySize)))
 	if err != nil {
 		t.Fatal(err)
 	}

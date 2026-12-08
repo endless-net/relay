@@ -8,8 +8,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -323,7 +323,7 @@ func freeAddressAt(t *testing.T, address string) string {
 type fixture struct {
 	dir                    string
 	pki                    *pki
-	private                ed25519.PrivateKey
+	private                *mldsa.PrivateKey
 	authority              *authority
 	public                 [2]string
 	diagnostics            [2]string
@@ -466,10 +466,11 @@ func newFixtureWithDatabaseProfile(t *testing.T, telemetryEndpoint, publicListen
 		t.Fatal("fixture database create failed")
 	}
 	pool.Close()
-	pub, private, e := ed25519.GenerateKey(rand.Reader)
+	private, e := mldsa.GenerateKey(mldsa.MLDSA65())
 	if e != nil {
 		t.Fatal(e)
 	}
+	pub := private.PublicKey().Bytes()
 	f.private = private
 	bundle, e := wire.NewSigningTrustBundle(base64.RawURLEncoding.EncodeToString(pub))
 	if e != nil {

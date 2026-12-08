@@ -1,7 +1,6 @@
 package wire
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -9,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"time"
+
+	device "github.com/endless-net/relay/api/wire"
 )
 
 const (
@@ -16,8 +17,8 @@ const (
 	MaxFramePayloadBytes      = 64 * 1024
 	MinHeartbeatIntervalMS    = 100
 	MaxHeartbeatIntervalMS    = 30_000
-	SigningTrustBundleVersion = 1
-	SigningKeyEd25519         = "ed25519"
+	SigningTrustBundleVersion = 2
+	SigningKeyMLDSA65         = "ml-dsa-65"
 )
 
 const (
@@ -39,12 +40,12 @@ func DecodeStrict(raw []byte, target any) error {
 }
 
 func SigningKeyID(publicKey string) (string, error) {
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(publicKey))
-	if err != nil || len(raw) != ed25519.PublicKeySize {
-		return "", errors.New("invalid Ed25519 relay signing public key")
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(strings.TrimSpace(publicKey))
+	if err != nil || len(raw) != device.PublicKeySize || base64.RawURLEncoding.EncodeToString(raw) != strings.TrimSpace(publicKey) {
+		return "", errors.New("invalid ML-DSA-65 relay signing public key")
 	}
 	sum := sha256.Sum256(raw)
-	return "ed25519:" + base64.RawURLEncoding.EncodeToString(sum[:]), nil
+	return device.KeyIDPrefix + base64.RawURLEncoding.EncodeToString(sum[:]), nil
 }
 
 type SigningTrustKey struct {
@@ -66,7 +67,7 @@ func NewSigningTrustBundle(publicKey string) (SigningTrustBundle, error) {
 	if err != nil {
 		return SigningTrustBundle{}, err
 	}
-	return SigningTrustBundle{Version: SigningTrustBundleVersion, ActiveKeyID: keyID, Keys: []SigningTrustKey{{KeyID: keyID, Algorithm: SigningKeyEd25519, PublicKey: strings.TrimSpace(publicKey)}}}, nil
+	return SigningTrustBundle{Version: SigningTrustBundleVersion, ActiveKeyID: keyID, Keys: []SigningTrustKey{{KeyID: keyID, Algorithm: SigningKeyMLDSA65, PublicKey: strings.TrimSpace(publicKey)}}}, nil
 }
 
 func (b SigningTrustBundle) Validate() error {
@@ -76,7 +77,7 @@ func (b SigningTrustBundle) Validate() error {
 	seen := make(map[string]struct{}, len(b.Keys))
 	activeFound := false
 	for _, key := range b.Keys {
-		if !isCanonicalRequired(key.KeyID) || key.Algorithm != SigningKeyEd25519 {
+		if !isCanonicalRequired(key.KeyID) || key.Algorithm != SigningKeyMLDSA65 {
 			return errors.New("invalid relay signing trust key")
 		}
 		if _, exists := seen[key.KeyID]; exists {

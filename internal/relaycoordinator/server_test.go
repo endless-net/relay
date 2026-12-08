@@ -2,8 +2,7 @@ package relaycoordinator
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
+	"crypto/mldsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -38,10 +37,11 @@ func (a allowAuthorizer) RelayTrustBundle(context.Context) (protocolv1.SigningTr
 }
 
 func TestInstanceResponsesRequireValidTrustBundle(t *testing.T) {
-	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		t.Fatal(err)
 	}
+	publicKey := privateKey.PublicKey().Bytes()
 	bundle, err := protocolv1.NewSigningTrustBundle(base64.RawURLEncoding.EncodeToString(publicKey))
 	if err != nil {
 		t.Fatal(err)
@@ -117,10 +117,11 @@ func TestSessionMethodsRejectInvalidIdentityBeforeStoreAccess(t *testing.T) {
 }
 
 func TestSessionReconnectFencesOldRelay(t *testing.T) {
-	publicKey, _, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		t.Fatal(err)
 	}
+	publicKey := privateKey.PublicKey().Bytes()
 	bundle, err := protocolv1.NewSigningTrustBundle(base64.RawURLEncoding.EncodeToString(publicKey))
 	if err != nil {
 		t.Fatal(err)

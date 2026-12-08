@@ -1,6 +1,7 @@
 package relaycontrol
 
 import (
+	"crypto/mldsa"
 	"encoding/base64"
 	"testing"
 	"time"
@@ -14,7 +15,7 @@ func TestAuthorizationDeadlineIncludesEveryCurrentAuthorityBound(t *testing.T) {
 	now := time.Now()
 	for _, name := range []string{"trust-freshness", "instance", "credential", "key"} {
 		t.Run(name, func(t *testing.T) {
-			bundle, err := wire.NewSigningTrustBundle(base64.RawURLEncoding.EncodeToString(make([]byte, 32)))
+			bundle, err := wire.NewSigningTrustBundle(base64.RawURLEncoding.EncodeToString(make([]byte, mldsa.MLDSA65PublicKeySize)))
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -6,8 +6,8 @@ import (
 	"bufio"
 	"context"
 	"crypto/ecdsa"
-	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -320,12 +320,13 @@ func TestPeerDenialDoesNotCloseSession(t *testing.T) {
 	}
 }
 
-func startRelayForTest(t *testing.T, authTimeout time.Duration) (*Server, *x509.CertPool, ed25519.PrivateKey, *testControl, context.CancelFunc, <-chan error) {
+func startRelayForTest(t *testing.T, authTimeout time.Duration) (*Server, *x509.CertPool, *mldsa.PrivateKey, *testControl, context.CancelFunc, <-chan error) {
 	t.Helper()
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	privateKey, err := mldsa.GenerateKey(mldsa.MLDSA65())
 	if err != nil {
 		t.Fatal(err)
 	}
+	publicKey := privateKey.PublicKey().Bytes()
 	bundle, err := protocolv1.NewSigningTrustBundle(base64.RawURLEncoding.EncodeToString(publicKey))
 	if err != nil {
 		t.Fatal(err)
@@ -365,7 +366,7 @@ func stopRelayForTest(t *testing.T, cancel context.CancelFunc, done <-chan error
 	}
 }
 
-func authenticateRelayForTest(t *testing.T, addr string, roots *x509.CertPool, privateKey ed25519.PrivateKey, networkID, nodeID string, heartbeatMS int) (net.Conn, *bufio.Reader) {
+func authenticateRelayForTest(t *testing.T, addr string, roots *x509.CertPool, privateKey *mldsa.PrivateKey, networkID, nodeID string, heartbeatMS int) (net.Conn, *bufio.Reader) {
 	t.Helper()
 	connection := dialTLSForTest(t, addr, roots)
 	token, proof := signedForSocket(t, connection, privateKey, networkID, nodeID, 1, time.Now().Add(time.Hour))
@@ -384,7 +385,7 @@ func authenticateRelayForTest(t *testing.T, addr string, roots *x509.CertPool, p
 	return connection, reader
 }
 
-func signedForSocket(t *testing.T, conn net.Conn, issuer ed25519.PrivateKey, network, node string, seq uint32, expires time.Time) (device.Credential, device.DeviceProof) {
+func signedForSocket(t *testing.T, conn net.Conn, issuer *mldsa.PrivateKey, network, node string, seq uint32, expires time.Time) (device.Credential, device.DeviceProof) {
 	t.Helper()
 	token, proof, err := testkit.Presentation(conn.(*tls.Conn), "edge.test:443", issuer, network, node, seq, expires)
 	if err != nil {
