@@ -99,9 +99,9 @@ network identities, epoch/opaque bytes roundtrip и malformed wire. Они не
 реализуют signature/upstream permission/cache/lease semantics: эти runtime gates
 и numeric budgets должны быть согласованы отдельно до реализации.
 
-Dependency security gate: `golang.org/x/net` закреплён на `v0.60.0` после
-findings GO-2026-6617/6612/6611/6603 в `v0.58.0`. Транзитивные
-`x/sys v0.48.0` и `x/text v0.42.0` и minimum Go1.26 согласованы в go.mod.
+`golang.org/x/net` закреплён на `v0.64.0` с исправлениями GO-2026-7051
+и GO-2026-7052. Связанные версии `x/sys v0.50.0` и `x/text v0.44.0`
+закреплены в `go.mod`. Минимальная версия Go для SDK — `1.27.4`.
 Повторные результаты обязательного vulnerability scan фиксируются workspace.
 
 Public dataplane JSON shapes, framing, limits и offline vectors находятся в

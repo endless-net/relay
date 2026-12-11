@@ -45,7 +45,7 @@ jobs:
           test "$VERSION_ID" = 26.04
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache: false
       - name: Require protected read-only producer API access
         if: ${{ !startsWith(github.ref, 'refs/tags/api/') }}
@@ -85,7 +85,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v6
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache: false
       - uses: actions/download-artifact@v4
         with:
