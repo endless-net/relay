@@ -141,7 +141,7 @@ func (p *Postgres) RegisterInstance(ctx context.Context, i Instance, ttl time.Du
 	if e != nil {
 		return nil, time.Time{}, e
 	}
-	defer rollback(tx)()
+	defer rollback(tx)
 	q := p.q.WithTx(tx)
 	if e = q.LockRegistry(ctx); e != nil {
 		return nil, time.Time{}, e
@@ -202,11 +202,7 @@ func (p *Postgres) AcquireSession(ctx context.Context, s Session) (Session, erro
 	if e != nil {
 		return Session{}, e
 	}
-	defer func() {
-		clean, c := context.WithTimeout(context.Background(), time.Second)
-		defer c()
-		_ = tx.Rollback(clean)
-	}()
+	defer rollback(tx)
 	q := p.q.WithTx(tx)
 	i, e := q.LockInstance(ctx, s.RelayID)
 	now := time.Now()
@@ -239,7 +235,7 @@ func (p *Postgres) BootSessions(ctx context.Context, id, boot string) ([]Session
 	if err != nil {
 		return nil, err
 	}
-	defer rollback(tx)()
+	defer rollback(tx)
 	q := p.q.WithTx(tx)
 	instance, err := q.ReadInstance(ctx, id)
 	if err != nil {
@@ -290,12 +286,10 @@ func storeError(e, fenced error) error {
 	return e
 }
 
-func rollback(tx pgx.Tx) func() {
-	return func() {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		defer cancel()
-		_ = tx.Rollback(ctx)
-	}
+func rollback(tx pgx.Tx) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = tx.Rollback(ctx)
 }
 
 var databaseDNSLabel = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
