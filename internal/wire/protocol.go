@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"reflect"
 	"strings"
 	"time"
 
@@ -28,16 +27,6 @@ const (
 	MessageError       = "error"
 	MessageHeartbeat   = "heartbeat"
 )
-
-func DecodeStrict(raw []byte, target any) error {
-	if err := CheckJSON(raw); err != nil {
-		return err
-	}
-	if err := exactFields(raw, reflect.TypeOf(target)); err != nil {
-		return err
-	}
-	return decodeCheckedJSON(raw, target)
-}
 
 func SigningKeyID(publicKey string) (string, error) {
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(strings.TrimSpace(publicKey))

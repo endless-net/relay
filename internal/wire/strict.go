@@ -77,8 +77,14 @@ func CheckJSON(raw []byte) error {
 	return nil
 }
 
-// decodeCheckedJSON requires CheckJSON to have accepted a single JSON value.
-func decodeCheckedJSON(raw []byte, target any) error {
+// DecodeStrict checks the complete document and exact field names before decoding.
+func DecodeStrict(raw []byte, target any) error {
+	if err := CheckJSON(raw); err != nil {
+		return err
+	}
+	if err := exactFields(raw, reflect.TypeOf(target)); err != nil {
+		return err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.DisallowUnknownFields()
 	return decoder.Decode(target)

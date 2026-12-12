@@ -347,7 +347,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		}
 		if kind.Type == protocolv1.MessageHeartbeat {
 			var heartbeat protocolv1.Heartbeat
-			if e := decodeRelayLine(line, &heartbeat); e != nil {
+			if e := protocolv1.DecodeStrict(line, &heartbeat); e != nil {
 				return
 			}
 			if heartbeat.ProtocolVersion != 1 {
@@ -359,7 +359,7 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 			continue
 		}
 		var frame protocolv1.ClientFrame
-		if err := decodeRelayLine(line, &frame); err != nil {
+		if err := protocolv1.DecodeStrict(line, &frame); err != nil {
 			s.metrics().recordDrop("invalid")
 			_ = sess.writeError("invalid_frame")
 			return
@@ -446,8 +446,6 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 		s.metrics().recordOutboundFrame(len(frame.Payload))
 	}
 }
-
-func decodeRelayLine(line []byte, target any) error { return protocolv1.DecodeStrict(line, target) }
 
 func (s *Server) relaySigningTrustBundle() (protocolv1.SigningTrustBundle, error) {
 	bundle, err := s.TrustBundleProvider()
