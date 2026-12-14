@@ -102,7 +102,12 @@ func (m *Manager) UpdatePeers(peers []*relayapi.RelayInstance) {
 	}
 	for relayID, existing := range m.peers {
 		wanted, ok := desired[relayID]
-		if ok && wanted.GetBootId() == existing.instance.GetBootId() && wanted.GetMeshAddr() == existing.instance.GetMeshAddr() && !existing.closed.Load() {
+		if ok && wanted.GetBootId() == existing.instance.GetBootId() && wanted.GetMeshAddr() == existing.instance.GetMeshAddr() {
+			// A failed outbound handshake must not revoke the independently
+			// authenticated inbound stream for this same registry generation.
+			if existing.closed.Swap(false) {
+				m.workers.Go(func() { m.runPeer(existing.ctx, existing) })
+			}
 			delete(desired, relayID)
 			continue
 		}
@@ -258,7 +263,7 @@ func (m *Manager) runPeer(ctx context.Context, connection *peerConnection) {
 	defer func() {
 		connection.queueMu.Lock()
 		defer connection.queueMu.Unlock()
-		connection.closed.Store(true)
+		defer connection.closed.Store(true)
 		for {
 			select {
 			case item := <-connection.send:
