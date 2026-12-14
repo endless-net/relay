@@ -78,7 +78,7 @@ func (t *telemetry) log(name, id string) {
 	switch name {
 	case "started", "stopped", "fatal", "rpc", "registry_unavailable", "trust_unavailable",
 		"registry_clock_untrusted", "registry_trust_untrusted", "registry_transport_unavailable",
-		"registry_recovered", "workload_expired", "listener_failed", "control_failed", "dataplane_failed":
+		"upstream_unavailable", "lease_expired", "registry_recovered", "workload_expired", "listener_failed", "control_failed", "dataplane_failed":
 	default:
 		name = "runtime"
 	}

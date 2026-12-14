@@ -172,6 +172,7 @@ type authority struct {
 	bundle      wire.SigningTrustBundle
 	public      string
 	revoked     atomic.Bool
+	warming     atomic.Bool
 	unavailable atomic.Bool
 }
 
@@ -483,7 +484,26 @@ func newFixtureWithDatabaseProfile(t *testing.T, telemetryEndpoint, publicListen
 	trust := x509bundle.FromX509Authorities(td, []*x509.Certificate{f.pki.ca})
 	upSVID := &x509svid.SVID{ID: spiffeid.RequireFromString(upstreamID), Certificates: []*x509.Certificate{upCert.Leaf}, PrivateKey: upCert.PrivateKey.(*ecdsa.PrivateKey)}
 	_, handler := upstream.NewRelayUpstreamServiceHandler(f.authority)
-	backend := httptest.NewUnstartedServer(handler)
+	warmProbe := make(chan struct{}, 1)
+	mux := http.NewServeMux()
+	mux.Handle("/", handler)
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if f.authority.warming.Load() {
+			select {
+			case warmProbe <- struct{}{}:
+			default:
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if f.authority.unavailable.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	backend := httptest.NewUnstartedServer(mux)
 	backend.EnableHTTP2 = true
 	backend.TLS = spiffetls.MTLSServerConfig(upSVID, trust, spiffetls.AuthorizeID(spiffeid.RequireFromString(rcID)))
 	backend.TLS.MinVersion = tls.VersionTLS13
@@ -504,7 +524,16 @@ func newFixtureWithDatabaseProfile(t *testing.T, telemetryEndpoint, publicListen
 	if output, e := migrate.CombinedOutput(); e != nil {
 		t.Fatalf("runtime migrate failed %v %s", e, output)
 	}
+	f.authority.warming.Store(true)
 	f.coordinator = startChild(t, ctx, binaries["relay-coordinator"], nil, envFor(rcEnv), f.dir)
+	select {
+	case <-warmProbe:
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing upstream readiness probe")
+	}
+	waitStatus(t, ctx, rcHTTP, 503)
+	waitRegistryProbe(t, f, "/healthz", http.StatusOK)
+	f.authority.warming.Store(false)
 	waitReady(t, ctx, rcHTTP)
 	pubCert, pubKey := writeCert(t, f.dir, "public", f.pki.issue(t, "", "localhost", time.Hour))
 	for i, id := range []string{"a", "b"} {
@@ -530,6 +559,10 @@ func newFixtureWithDatabaseProfile(t *testing.T, telemetryEndpoint, publicListen
 
 func waitReady(t *testing.T, ctx context.Context, address string) {
 	t.Helper()
+	waitStatus(t, ctx, address, 200)
+}
+func waitStatus(t *testing.T, ctx context.Context, address string, want int) {
+	t.Helper()
 	client := &http.Client{Timeout: 200 * time.Millisecond}
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
@@ -540,7 +573,7 @@ func waitReady(t *testing.T, ctx context.Context, address string) {
 		response, e := client.Do(request)
 		if e == nil {
 			_ = response.Body.Close()
-			if response.StatusCode == 200 {
+			if response.StatusCode == want {
 				return
 			}
 		}

@@ -35,6 +35,15 @@ func (m *Manager) forwardFailure(err error) {
 // Render never uses caller-controlled identities or errors as metric labels.
 func (m *Manager) Render() string {
 	var out strings.Builder
+	m.mu.RLock()
+	ready := 0
+	for _, p := range m.peers {
+		if p.ready.Load() && p.ctx.Err() == nil {
+			ready++
+		}
+	}
+	m.mu.RUnlock()
+	_, _ = fmt.Fprintf(&out, "endlessnet_relay_mesh_ready_peers %d\n", ready)
 	for index, name := range eventNames {
 		_, _ = fmt.Fprintf(&out, "endlessnet_relay_mesh_events_total{reason=%q} %d\n", name, m.events[index].Load())
 	}

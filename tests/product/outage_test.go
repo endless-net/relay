@@ -6,7 +6,11 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"io"
 	"net"
+	"net/http"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,9 +20,7 @@ import (
 	wire "github.com/endless-net/relay/internal/wire"
 )
 
-// This fixture explicitly restarts its single Coordinator process. It does not
-// assert an automatic failover/restart policy of an external production platform.
-func TestRuntimeAuthorityOutageAndExplicitCoordinatorRestart(t *testing.T) {
+func TestRuntimeAuthorityOutageAndLeaseRecovery(t *testing.T) {
 	f := newFixture(t)
 	a, _ := f.client(t, 0, 0)
 	defer func() { _ = a.Close() }()
@@ -119,18 +121,30 @@ func TestRuntimeAuthorityOutageAndExplicitCoordinatorRestart(t *testing.T) {
 	<-done
 	t.Logf("authority unavailable: new session/pair rejected; last payload=%s, session closed=%s", lastPayload, time.Since(failedAt))
 
-	// Let every old session lease expire, then restore authority and explicitly
-	// activate the same Coordinator binary against the durable registry.
-	if delay := time.Until(failedAt.Add(16 * time.Second)); delay > 0 {
+	// Outlive the full instance lease. No process is restarted by the fixture.
+	waitStatus(t, f.ctx, f.coordinatorDiagnostics, 503)
+	for _, address := range f.diagnostics {
+		waitStatus(t, f.ctx, address, 503)
+	}
+	if delay := time.Until(failedAt.Add(33 * time.Second)); delay > 0 {
 		time.Sleep(delay)
 	}
-	f.authority.unavailable.Store(false)
+	for _, addr := range f.public {
+		if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+			_ = conn.Close()
+			t.Fatal("expired generation still listening")
+		}
+	}
 	recoveredAt := time.Now()
-	old := f.coordinator
-	f.coordinator = startChild(t, f.ctx, old.command.Path, nil, old.command.Env, f.dir)
+	f.authority.unavailable.Store(false)
 	waitReady(t, f.ctx, f.coordinatorDiagnostics)
 	for _, address := range f.diagnostics {
 		waitReady(t, f.ctx, address)
+	}
+	assertAlive(t, f.coordinator)
+	for i, address := range f.diagnostics {
+		assertAlive(t, f.processes[i])
+		waitMeshPeer(t, address, recoveredAt.Add(15*time.Second))
 	}
 	freshA, _ := f.client(t, 0, 0)
 	defer func() { _ = freshA.Close() }()
@@ -142,11 +156,72 @@ func TestRuntimeAuthorityOutageAndExplicitCoordinatorRestart(t *testing.T) {
 	_ = freshB.SetReadDeadline(recoveredAt.Add(15 * time.Second))
 	var restored wire.ServerFrame
 	if err = freshReader.Decode(&restored); err != nil || string(restored.Payload) != "previously-authorized" {
-		t.Fatal("mesh did not recover after explicit restart", err)
+		t.Fatal("mesh did not recover after expiry", err)
 	}
 	if elapsed := time.Since(recoveredAt); elapsed > 15*time.Second {
 		t.Fatal("recovery exceeded15s", elapsed)
 	} else {
-		t.Logf("after explicit Coordinator restart, sessions+mesh recovered in %s", elapsed)
+		t.Logf("without process restart, sessions+mesh recovered in %s", elapsed)
 	}
+}
+
+// Local admission does not depend on every remote relay. Wait for the
+// authenticated peer handshake, counting discovery against the same deadline.
+func waitMeshPeer(t *testing.T, address string, deadline time.Time) {
+	t.Helper()
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	client := &http.Client{Timeout: time.Second}
+	for ctx.Err() == nil {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+address+"/metrics", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := client.Do(req)
+		if err == nil {
+			body, readErr := io.ReadAll(io.LimitReader(res.Body, 65536))
+			_ = res.Body.Close()
+			if readErr == nil && strings.Contains(string(body), "endlessnet_relay_mesh_ready_peers 1\n") {
+				return
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("mesh handshake missed recovery deadline")
+}
+
+func TestRuntimeControlRestartAfterExpiry(t *testing.T) {
+	f := newFixture(t)
+	old := f.coordinator
+	old.stop(t)
+	for _, address := range f.diagnostics {
+		waitStatus(t, f.ctx, address, 503)
+	}
+	// Wait until both control clients have definitively fenced their old boots.
+	deadline := time.Now().Add(35 * time.Second)
+	for _, process := range f.processes {
+		for {
+			raw, err := os.ReadFile(process.log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(raw), "\"msg\":\"lease_expired\"") {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("missing lease fence")
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		assertAlive(t, process)
+	}
+	recovered := time.Now()
+	f.coordinator = startChild(t, f.ctx, old.command.Path, nil, old.command.Env, f.dir)
+	waitReady(t, f.ctx, f.coordinatorDiagnostics)
+	for i, address := range f.diagnostics {
+		waitReady(t, f.ctx, address)
+		assertAlive(t, f.processes[i])
+		waitMeshPeer(t, address, recovered.Add(15*time.Second))
+	}
+	t.Log("control restart recovery", time.Since(recovered))
 }

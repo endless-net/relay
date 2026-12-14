@@ -46,7 +46,7 @@ func TestClientWriterCancellationAndWatchdogReuse(t *testing.T) {
 func TestMeshMetricLabelsNeverIncludeRawErrors(t *testing.T) {
 	m := &Manager{}
 	m.forwardFailure(errors.New("private-token-network-node"))
-	if strings.Contains(m.Render(), "private") || len(strings.Split(strings.TrimSpace(m.Render()), "\n")) != len(eventNames) {
+	if strings.Contains(m.Render(), "private") || len(strings.Split(strings.TrimSpace(m.Render()), "\n")) != len(eventNames)+1 || !strings.Contains(m.Render(), "endlessnet_relay_mesh_ready_peers 0\n") {
 		t.Fatal("unbounded or confidential labels")
 	}
 }

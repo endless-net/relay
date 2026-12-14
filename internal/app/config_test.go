@@ -30,6 +30,13 @@ func TestConfigRejectsUnsafeBoundaries(t *testing.T) {
 	c.Upstream = "https://coordinator:443"
 	c.DSN = "postgres://fixture"
 	c.DatabaseIdentity = "spiffe://endlessnet.ru/service/relay-store"
+	for _, suffix := range []string{"/readyz", "/", "?", "?token=x", "#fragment"} {
+		bad := c
+		bad.Upstream += suffix
+		if bad.Validate() == nil {
+			t.Fatal("non-origin accepted", suffix)
+		}
+	}
 	if e := c.Validate(); e != nil {
 		t.Fatal(e)
 	}

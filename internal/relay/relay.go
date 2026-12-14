@@ -167,6 +167,7 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	s.mu.Lock()
 	s.listener = listener
 	s.mu.Unlock()
+	s.metrics().setDraining(false)
 	s.listening.Store(true)
 	defer s.listening.Store(false)
 	if s.fenced.Load() {
@@ -174,11 +175,17 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 	}
 	defer s.workers.Wait()
 	defer s.closeSessions()
-	go func() {
-		<-ctx.Done()
+	stopped := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(stopped)
 		s.metrics().setDraining(true)
 		_ = listener.Close()
 		s.closeSessions()
+	})
+	defer func() {
+		if !stop() {
+			<-stopped
+		}
 	}()
 	slog.Info("starting relay server", "addr", listener.Addr().String(), "tls", true)
 	for {

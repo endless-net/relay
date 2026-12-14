@@ -21,6 +21,7 @@ import (
 	otelcodes "go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
@@ -33,7 +34,14 @@ type PeerUpdater interface {
 	UpdatePeers([]*relayapi.RelayInstance)
 }
 
+var (
+	ErrLeaseExpired       = errors.New("relay instance lease expired")
+	ErrRegistrationFenced = errors.New("relay registration fenced")
+)
+
 type Client struct {
+	Fence func()
+
 	RelayID  string
 	BootID   string
 	MeshAddr string
@@ -62,7 +70,9 @@ func Dial(address string, tlsConfig *tls.Config) (*grpc.ClientConn, error) {
 	}
 	peerSlots := make(chan struct{}, 96)
 	lifeSlots := make(chan struct{}, 32)
-	return grpc.NewClient(address, grpc.WithTransportCredentials(tlsconfig.GRPCCredentials(tlsConfig)), grpc.WithUnaryInterceptor(func(ctx context.Context, method string, req, reply any, conn *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+	retry := backoff.DefaultConfig
+	retry.MaxDelay = 2 * time.Second
+	return grpc.NewClient(address, grpc.WithConnectParams(grpc.ConnectParams{Backoff: retry, MinConnectTimeout: 2 * time.Second}), grpc.WithTransportCredentials(tlsconfig.GRPCCredentials(tlsConfig)), grpc.WithUnaryInterceptor(func(ctx context.Context, method string, req, reply any, conn *grpc.ClientConn, invoke grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 		slots := lifeSlots
 		if strings.HasSuffix(method, "/AuthorizePeer") {
 			slots = peerSlots
@@ -101,9 +111,10 @@ func Dial(address string, tlsConfig *tls.Config) (*grpc.ClientConn, error) {
 
 func (c *Client) Run(ctx context.Context) error {
 	workerCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
 	result := make(chan error, 1)
-	go func() { result <- c.run(workerCtx) }()
+	var worker sync.WaitGroup
+	worker.Go(func() { result <- c.run(workerCtx) })
+	defer func() { cancel(); worker.Wait() }()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -115,27 +126,69 @@ func (c *Client) Run(ctx context.Context) error {
 		case <-ticker.C:
 			expiry := c.currentLeaseExpiry()
 			if !expiry.IsZero() && !time.Now().Before(expiry.Add(c.fencingGrace())) {
-				return errors.New("relay instance lease expired")
+				if c.Fence != nil {
+					c.Fence()
+				}
+				return ErrLeaseExpired
 			}
 		}
 	}
 }
 func (c *Client) Ready() bool { return time.Now().Before(c.currentLeaseExpiry()) }
+
+func (c *Client) register(ctx context.Context) error {
+	started := time.Now()
+	attempt, cancel := context.WithTimeout(ctx, 2*time.Second)
+	response, err := c.Control.RegisterInstance(attempt, &relayapi.RegisterInstanceRequest{RelayId: c.RelayID, BootId: c.BootID, MeshAddr: c.MeshAddr})
+	cancel()
+	if err == nil {
+		if err := rejectResponse(response); err != nil {
+			return err
+		}
+		return c.acceptCoordinatorState(response.GetPeers(), response.GetLeaseExpiresUnixNano(), response.GetRelayTrustBundle(), started)
+	}
+	// Never replay an ambiguous registration. A heartbeat can only confirm
+	// the same still-live boot. A fenced candidate needs a new generation.
+	for err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		switch status.Code(err) {
+		case codes.FailedPrecondition:
+			return ErrRegistrationFenced
+		case codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted:
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Second):
+				err = c.heartbeat(ctx)
+			}
+		default:
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Client) heartbeat(ctx context.Context) error {
+	started := time.Now()
+	attempt, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	response, err := c.Control.HeartbeatInstance(attempt, &relayapi.HeartbeatInstanceRequest{RelayId: c.RelayID, BootId: c.BootID})
+	if err != nil {
+		return err
+	}
+	if err = rejectResponse(response); err != nil {
+		return err
+	}
+	return c.acceptCoordinatorState(response.GetPeers(), response.GetLeaseExpiresUnixNano(), response.GetRelayTrustBundle(), started)
+}
+
 func (c *Client) run(ctx context.Context) error {
 	if c.Control == nil || c.Peers == nil || !canonicalRequired(c.RelayID) || !canonicalRequired(c.BootID) || !canonicalRequired(c.MeshAddr) {
 		return errors.New("relay control client is not configured")
 	}
-	registerStarted := time.Now()
-	registerCtx, cancelRegister := context.WithTimeout(ctx, 2*time.Second)
-	response, err := c.Control.RegisterInstance(registerCtx, &relayapi.RegisterInstanceRequest{RelayId: c.RelayID, BootId: c.BootID, MeshAddr: c.MeshAddr})
-	cancelRegister()
-	if err != nil {
-		return err
-	}
-	if err := rejectResponse(response); err != nil {
-		return err
-	}
-	if err := c.acceptCoordinatorState(response.GetPeers(), response.GetLeaseExpiresUnixNano(), response.GetRelayTrustBundle(), registerStarted); err != nil {
+	if err := c.register(ctx); err != nil {
 		return err
 	}
 	needsReconcile := true
@@ -146,27 +199,18 @@ func (c *Client) run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			heartbeatStarted := time.Now()
-			heartbeatCtx, cancelHeartbeat := context.WithTimeout(ctx, 2*time.Second)
-			response, err := c.Control.HeartbeatInstance(heartbeatCtx, &relayapi.HeartbeatInstanceRequest{RelayId: c.RelayID, BootId: c.BootID})
-			cancelHeartbeat()
-			if err == nil {
-				err = rejectResponse(response)
-			}
-			if err == nil {
-				err = c.acceptCoordinatorState(response.GetPeers(), response.GetLeaseExpiresUnixNano(), response.GetRelayTrustBundle(), heartbeatStarted)
-			}
+			err := c.heartbeat(ctx)
 			if err == nil && needsReconcile && c.Reconcile != nil {
 				reconcileCtx, stop := context.WithTimeout(ctx, c.instanceTTL())
 				err = c.Reconcile(reconcileCtx, c.registrations)
 				stop()
 			}
 			needsReconcile = err != nil
-			if errors.Is(err, errClockUntrusted) {
+			if errors.Is(err, errClockUntrusted) || errors.Is(err, ErrLeaseExpired) {
 				return err
 			}
 			if err != nil && time.Now().UTC().After(c.currentLeaseExpiry().Add(c.fencingGrace())) {
-				return err
+				return ErrLeaseExpired
 			}
 		}
 	}
@@ -255,6 +299,10 @@ func (c *Client) acceptCoordinatorState(peers []*relayapi.RelayInstance, expires
 		return err
 	}
 	c.mu.Lock()
+	if !c.leaseExpires.IsZero() && !time.Now().Before(c.leaseExpires.Add(c.fencingGrace())) {
+		c.mu.Unlock()
+		return ErrLeaseExpired
+	}
 	c.trustBundle = bundle
 	c.trustAt = time.Now().Add(-2 * time.Second)
 	if len(observations) > 0 {

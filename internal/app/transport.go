@@ -47,18 +47,24 @@ func (l *limitedListener) Accept() (net.Conn, error) {
 	}
 }
 func (r *Runtime) listen(ctx context.Context, address string, limit int) (net.Listener, error) {
+	bounded, e := listenLimited(ctx, address, limit)
+	if e == nil {
+		r.listeners = append(r.listeners, bounded)
+	}
+	return bounded, e
+}
+func listenLimited(ctx context.Context, address string, limit int) (net.Listener, error) {
 	l, e := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
 	if e != nil {
 		return nil, errors.New("listener_bind")
 	}
 	bounded := &limitedListener{Listener: l, slots: make(chan struct{}, limit)}
-	r.listeners = append(r.listeners, bounded)
 	return bounded, nil
 }
 
-func (r *Runtime) requireRegistry(ctx context.Context, request any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
-	if !r.registryHealthy.Load() {
-		return nil, status.Error(codes.Unavailable, "relay coordinator store unavailable")
+func (r *Runtime) requireDependencies(ctx context.Context, request any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	if !r.dependenciesReady.Load() {
+		return nil, status.Error(codes.Unavailable, "relay coordinator unavailable")
 	}
 	return handler(ctx, request)
 }
@@ -122,4 +128,16 @@ func (t traceTransport) RoundTrip(request *http.Request) (*http.Response, error)
 		return nil, errors.New("upstream_peer_expired")
 	}
 	return response, nil
+}
+
+func (r *Runtime) requireStreamReady(srv any, stream grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+	if !r.dependenciesReady.Load() {
+		return status.Error(codes.Unavailable, "relay coordinator unavailable")
+	}
+	return handler(srv, stream)
+}
+func (t traceTransport) CloseIdleConnections() {
+	if c, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		c.CloseIdleConnections()
+	}
 }

@@ -59,7 +59,8 @@ func TestInstanceResponsesRequireValidTrustBundle(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				ctx := relayContext(t, "relay-a")
 				storage := store.NewMemory()
-				if _, _, err := storage.RegisterInstance(ctx, store.Instance{RelayID: "relay-a", BootID: "boot-a", MeshAddr: "relay-a:9444"}, time.Minute); err != nil {
+				_, expiry, err := storage.RegisterInstance(ctx, store.Instance{RelayID: "relay-a", BootID: "boot-a", MeshAddr: "relay-a:9444"}, time.Minute)
+				if err != nil {
 					t.Fatal(err)
 				}
 				server := &Server{Store: storage, Authorizer: tc.authorizer}
@@ -76,6 +77,10 @@ func TestInstanceResponsesRequireValidTrustBundle(t *testing.T) {
 					t.Fatalf("response error = %v, want %v", callErr, tc.code)
 				}
 				if tc.code != codes.OK {
+					current, checkErr := storage.InstanceDeadline(ctx, "relay-a", "boot-a")
+					if checkErr != nil || !current.Equal(expiry) {
+						t.Fatal("trust failure changed lease", current, expiry, checkErr)
+					}
 					if received != nil || status.Convert(callErr).Message() != "relay trust bundle unavailable" {
 						t.Fatalf("unexpected failure response: %v, %v", received, callErr)
 					}

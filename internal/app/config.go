@@ -108,7 +108,7 @@ func (c Config) Validate() error {
 		}
 	} else {
 		u, e := url.Parse(c.Upstream)
-		if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || c.DSN == "" {
+		if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || c.Upstream != "https://"+u.Host || c.DSN == "" {
 			return errors.New("config_upstream")
 		}
 		addresses = append(addresses, c.ControlListen)

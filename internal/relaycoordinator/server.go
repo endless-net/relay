@@ -34,13 +34,13 @@ func (s *Server) RegisterInstance(ctx context.Context, request *relayapi.Registe
 	if !canonicalRequired(request.GetBootId()) || !canonicalRequired(request.GetMeshAddr()) {
 		return nil, status.Error(codes.InvalidArgument, "boot_id and mesh_addr are required")
 	}
-	peers, expires, err := s.Store.RegisterInstance(ctx, store.Instance{RelayID: request.GetRelayId(), BootID: request.GetBootId(), MeshAddr: request.GetMeshAddr()}, s.instanceTTL())
-	if err != nil {
-		return nil, mapStoreError(err)
-	}
 	bundle, err := s.relayTrustBundle(ctx)
 	if err != nil {
 		return nil, err
+	}
+	peers, expires, err := s.Store.RegisterInstance(ctx, store.Instance{RelayID: request.GetRelayId(), BootID: request.GetBootId(), MeshAddr: request.GetMeshAddr()}, s.instanceTTL())
+	if err != nil {
+		return nil, mapStoreError(err)
 	}
 	return &relayapi.RegisterInstanceResponse{Peers: protoInstances(peers), LeaseExpiresUnixNano: expires.UnixNano(), RelayTrustBundle: bundle}, nil
 }
@@ -52,13 +52,13 @@ func (s *Server) HeartbeatInstance(ctx context.Context, request *relayapi.Heartb
 	if !canonicalRequired(request.GetBootId()) {
 		return nil, status.Error(codes.InvalidArgument, "boot_id is required")
 	}
-	peers, expires, err := s.Store.HeartbeatInstance(ctx, request.GetRelayId(), request.GetBootId(), s.instanceTTL())
-	if err != nil {
-		return nil, mapStoreError(err)
-	}
 	bundle, err := s.relayTrustBundle(ctx)
 	if err != nil {
 		return nil, err
+	}
+	peers, expires, err := s.Store.HeartbeatInstance(ctx, request.GetRelayId(), request.GetBootId(), s.instanceTTL())
+	if err != nil {
+		return nil, mapStoreError(err)
 	}
 	return &relayapi.HeartbeatInstanceResponse{Peers: protoInstances(peers), LeaseExpiresUnixNano: expires.UnixNano(), RelayTrustBundle: bundle}, nil
 }

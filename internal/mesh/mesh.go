@@ -36,10 +36,11 @@ type Manager struct {
 	QueueSize      int
 	QueueBudget    *budget.Bytes
 
-	ctx    context.Context
-	cancel context.CancelFunc
-	mu     sync.RWMutex
-	peers  map[string]*peerConnection
+	ctx     context.Context
+	cancel  context.CancelFunc
+	mu      sync.RWMutex
+	workers sync.WaitGroup
+	peers   map[string]*peerConnection
 }
 
 type meshItem struct {
@@ -69,11 +70,12 @@ func NewManager(ctx context.Context, relayID, bootID string, tlsConfig *tls.Conf
 func (m *Manager) Close() {
 	m.cancel()
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	for _, connection := range m.peers {
 		connection.cancel()
 	}
 	m.peers = map[string]*peerConnection{}
+	m.mu.Unlock()
+	m.workers.Wait()
 }
 
 func (m *Manager) UpdatePeers(peers []*relayapi.RelayInstance) {
@@ -95,6 +97,9 @@ func (m *Manager) UpdatePeers(peers []*relayapi.RelayInstance) {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.ctx.Err() != nil {
+		return
+	}
 	for relayID, existing := range m.peers {
 		wanted, ok := desired[relayID]
 		if ok && wanted.GetBootId() == existing.instance.GetBootId() && wanted.GetMeshAddr() == existing.instance.GetMeshAddr() && !existing.closed.Load() {
@@ -108,7 +113,7 @@ func (m *Manager) UpdatePeers(peers []*relayapi.RelayInstance) {
 		peerCtx, cancel := context.WithCancel(m.ctx)
 		connection := &peerConnection{ctx: peerCtx, instance: instance, send: make(chan meshItem, m.queueSize()), cancel: cancel}
 		m.peers[relayID] = connection
-		go m.runPeer(peerCtx, connection)
+		m.workers.Go(func() { m.runPeer(peerCtx, connection) })
 	}
 }
 

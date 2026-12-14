@@ -25,7 +25,7 @@ Runtime009 содержит две роли одного producer:
 | ENDLESSNET_RELAY_ID | Стабильный уникальный ID dataplane, одна path component |
 | ENDLESSNET_RELAY_COORDINATOR_ADDRESS | Relay Coordinator host:port для dataplane |
 | ENDLESSNET_RELAY_CONTROL_LISTEN | Coordinator gRPC address, default :9445 |
-| ENDLESSNET_RELAY_UPSTREAM_URL | Network Coordinator HTTPS URL |
+| ENDLESSNET_RELAY_UPSTREAM_URL | HTTPS origin Coordinator на основном LISTEN (8443), без пути |
 | ENDLESSNET_RELAY_DATABASE_URL | Relay-owned PostgreSQL DSN, default — пустая строка |
 | ENDLESSNET_RELAY_DATABASE_IDENTITY | Обязательный exact SPIFFE ID PostgreSQL endpoint |
 | ENDLESSNET_RELAY_TLS_CERT / ENDLESSNET_RELAY_TLS_KEY | Только public TLS certificate/key |
@@ -47,8 +47,17 @@ certificate — отдельная граница. SPIRE и доверенное
 failure снимает готовность. При отказе registry Relay Coordinator остаётся
 жив, отклоняет операции control и восстанавливает готовность после проверок
 SQL, времени и доверия. Временный транспортный сбой допускает один повтор
-read-only проверки в исходном бюджете 2 с. Фатальный отказ workload, trust
-upstream или listener останавливает процесс.
+read-only проверки в исходном бюджете 2 с. На старте реестр должен быть доступен. Недоступность Coordinator при старте
+или в работе снимает готовность. Раз в секунду проверяются реестр, GET /readyz
+(204, Cache-Control: no-store, пустой ответ) и доверие на одном upstream.
+Отказ любого из них закрывает новые операции control до восстановления.
+Фатальный отказ workload или listener останавливает процесс.
+
+При истечении аренды Relay закрывает старые соединения, очищает состояние
+через смену boot ID и регистрируется заново. Для нового Hello нужны аренда,
+доверие и синхронизированные права. Число подключённых mesh-пиров
+`endlessnet_relay_mesh_ready_peers` показывает результат взаимной проверки.
+Локальная готовность допуска не гарантирует доставку до установления mesh.
 Optional exporter не влияет на право и не блокирует critical path.
 
 ## Прямой PostgreSQL mTLS по DNS
@@ -157,8 +166,9 @@ flow-controlled Send. Служебные server Send имеют отдельны
 Отдельный product suite включает IPv6 public TLS, payload1/65536 и strict
 malformed rejection, отказ authority, clean fast shutdown test PostgreSQL,
 истечение текущего synthetic Workload API SVID и unavailable HTTPS exporter.
-Recovery tests явно перезапускают один test Coordinator (и test registry);
-автоматический production restart/failover ими не подтверждается. Unit-only CI
+Тест недоступности upstream дольше TTL проверяет восстановление без перезапуска
+обоих процессов Relay и Relay Coordinator. Другие сценарии явно перезапускают
+тестовую БД либо Relay Coordinator при работающих Relay. Unit-only CI
 эти suites не запускает. `golangci-lint run --build-tags=product ./tests/product`
 проверяет дополнительный тестовый код тем же public lint profile.
 
