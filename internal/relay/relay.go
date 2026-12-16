@@ -346,35 +346,21 @@ func (s *Server) handleConn(ctx context.Context, conn net.Conn) {
 			s.metrics().recordDrop("bandwidth")
 			return
 		}
-		var kind struct {
-			Type string `json:"type"`
-		}
-		if err := json.Unmarshal(line, &kind); err != nil {
+		frame, heartbeat, err := protocolv1.DecodeClientMessage(line)
+		if err != nil {
+			// Preserve silent disconnects for malformed JSON and invalid heartbeats.
+			var kind struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(line, &kind) != nil || kind.Type == protocolv1.MessageHeartbeat {
+				return
+			}
+			s.metrics().recordDrop("invalid")
+			_ = sess.writeError("invalid_frame")
 			return
 		}
-		if kind.Type == protocolv1.MessageHeartbeat {
-			var heartbeat protocolv1.Heartbeat
-			if e := protocolv1.DecodeStrict(line, &heartbeat); e != nil {
-				return
-			}
-			if heartbeat.ProtocolVersion != 1 {
-				return
-			}
-			if _, e := time.Parse(time.RFC3339Nano, heartbeat.Time); e != nil {
-				return
-			}
+		if heartbeat {
 			continue
-		}
-		var frame protocolv1.ClientFrame
-		if err := protocolv1.DecodeStrict(line, &frame); err != nil {
-			s.metrics().recordDrop("invalid")
-			_ = sess.writeError("invalid_frame")
-			return
-		}
-		if err := frame.Validate(); err != nil {
-			s.metrics().recordDrop("invalid")
-			_ = sess.writeError("invalid_frame")
-			return
 		}
 		peerID := frame.PeerID
 		if frame.PeerNetworkID == sess.networkID && peerID == sess.nodeID {

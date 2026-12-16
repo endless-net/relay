@@ -118,8 +118,7 @@ func TestDecodeRelayLineRejectsUnknownFieldsAndTrailingJSON(t *testing.T) {
 		[]byte(`{"type":"client_frame","protocol_version":1,"peer_id":"node","payload":"YQ==","legacy":true}`),
 		[]byte(`{"type":"client_frame","protocol_version":1,"peer_id":"node","payload":"YQ=="} {}`),
 	} {
-		var frame protocolv1.ClientFrame
-		if err := protocolv1.DecodeStrict(line, &frame); err == nil {
+		if _, _, err := protocolv1.DecodeClientMessage(line); err == nil {
 			t.Fatalf("invalid relay line was accepted: %s", line)
 		}
 	}

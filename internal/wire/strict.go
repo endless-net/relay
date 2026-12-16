@@ -6,130 +6,62 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"reflect"
 	"strings"
 	"time"
 	"unicode/utf8"
 )
 
-// CheckJSON rejects ambiguous objects before any custom UnmarshalJSON method runs.
-func CheckJSON(raw []byte) error {
+var errMessage = errors.New("invalid relay message")
+
+// DecodeClientMessage consumes one flat client frame or heartbeat. Exact keys
+// and duplicates are checked before dispatch, independent of field order.
+func DecodeClientMessage(raw []byte) (ClientFrame, bool, error) {
+	var frame ClientFrame
 	if !utf8.Valid(raw) {
-		return errors.New("json_invalid_utf8")
+		return frame, false, errMessage
 	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	d.UseNumber()
-	var value func(int) error
-	value = func(depth int) error {
-		if depth > 32 {
-			return errors.New("json_depth")
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	first, err := dec.Token()
+	if err != nil || first != json.Delim('{') {
+		return frame, false, errMessage
+	}
+	var stamp, encoded string
+	fields := map[string]any{
+		"type": &frame.Type, "protocol_version": &frame.ProtocolVersion,
+		"peer_id": &frame.PeerID, "peer_network_id": &frame.PeerNetworkID,
+		"payload": &encoded, "time": &stamp,
+	}
+	for dec.More() {
+		key, err := dec.Token()
+		name, ok := key.(string)
+		target := fields[name]
+		if err != nil || !ok || target == nil || dec.Decode(target) != nil {
+			return ClientFrame{}, false, errMessage
 		}
-		token, e := d.Token()
-		if e != nil {
-			return e
+		delete(fields, name)
+	}
+	if end, err := dec.Token(); err != nil || end != json.Delim('}') {
+		return ClientFrame{}, false, errMessage
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return ClientFrame{}, false, errMessage
+	}
+	if frame.Type == MessageHeartbeat {
+		if frame.ProtocolVersion != Version || len(fields) != 3 || fields["time"] != nil {
+			return ClientFrame{}, false, errMessage
 		}
-		delim, ok := token.(json.Delim)
-		if !ok {
-			return nil
+		if _, err := time.Parse(time.RFC3339Nano, stamp); err != nil {
+			return ClientFrame{}, false, errMessage
 		}
-		switch delim {
-		case '{':
-			seen := map[string]bool{}
-			for d.More() {
-				key, e := d.Token()
-				if e != nil {
-					return e
-				}
-				k, ok := key.(string)
-				if !ok || seen[k] {
-					return errors.New("duplicate_json_key")
-				}
-				seen[k] = true
-				if e = value(depth + 1); e != nil {
-					return e
-				}
-			}
-			end, e := d.Token()
-			if e != nil || end != json.Delim('}') {
-				return errors.New("json_object")
-			}
-		case '[':
-			for d.More() {
-				if e = value(depth + 1); e != nil {
-					return e
-				}
-			}
-			end, e := d.Token()
-			if e != nil || end != json.Delim(']') {
-				return errors.New("json_array")
-			}
-		default:
-			return errors.New("json_delimiter")
-		}
-		return nil
+		return ClientFrame{}, true, nil
 	}
-	if e := value(0); e != nil {
-		return e
+	// Strict rejects nonzero padding bits but still permits line breaks.
+	if fields["time"] == nil || len(fields) != 1 || strings.ContainsAny(encoded, "\r\n") || len(encoded) > base64.StdEncoding.EncodedLen(MaxFramePayloadBytes) {
+		return ClientFrame{}, false, errMessage
 	}
-	if _, e := d.Token(); !errors.Is(e, io.EOF) {
-		return errors.New("json_trailing_value")
+	frame.Payload, err = base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil || frame.Validate() != nil {
+		return ClientFrame{}, false, errMessage
 	}
-	return nil
-}
-
-// DecodeStrict checks the complete document and exact field names before decoding.
-func DecodeStrict(raw []byte, target any) error {
-	if err := CheckJSON(raw); err != nil {
-		return err
-	}
-	if err := exactFields(raw, reflect.TypeOf(target)); err != nil {
-		return err
-	}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.DisallowUnknownFields()
-	return decoder.Decode(target)
-}
-
-func exactFields(raw []byte, t reflect.Type) error {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t == reflect.TypeFor[time.Time]() {
-		return nil
-	}
-	if t.Kind() != reflect.Struct {
-		return nil
-	}
-	var object map[string]json.RawMessage
-	if e := json.Unmarshal(raw, &object); e != nil {
-		return e
-	}
-	fields := map[string]reflect.Type{}
-	for i := 0; i < t.NumField(); i++ {
-		f := t.Field(i)
-		name := strings.Split(f.Tag.Get("json"), ",")[0]
-		if name != "" && name != "-" {
-			fields[name] = f.Type
-		}
-	}
-	for name, body := range object {
-		ft, ok := fields[name]
-		if !ok {
-			return errors.New("unknown_json_field")
-		}
-		if e := exactFields(body, ft); e != nil {
-			return e
-		}
-		if name == "payload" {
-			var encoded string
-			if e := json.Unmarshal(body, &encoded); e != nil {
-				return e
-			}
-			decoded, e := base64.StdEncoding.Strict().DecodeString(encoded)
-			if e != nil || base64.StdEncoding.EncodeToString(decoded) != encoded {
-				return errors.New("invalid_payload_encoding")
-			}
-		}
-	}
-	return nil
+	return frame, false, nil
 }
